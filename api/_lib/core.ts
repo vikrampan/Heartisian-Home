@@ -382,7 +382,7 @@ async function startOnlinePayment(deps: Deps, site: string, s: Settings, token: 
   const order = await rzp.createOrder({
     amount: reg.amount_inr * 100,
     receipt: paymentCode(reg.token),
-    notes: { app: APP, registration_id: reg.id, workshop: reg.workshop.title.slice(0, 250), email: reg.email },
+    notes: { app: APP, site: new URL(site).host, registration_id: reg.id, workshop: reg.workshop.title.slice(0, 250), email: reg.email },
   })
   await deps.rpc('payment_start', { token, order_id: order.id })
   return {
@@ -473,8 +473,10 @@ async function razorpay(req: Request, deps: Deps) {
   const { event, payload } = JSON.parse(raw) as WebhookEvent
   const payment = payload.payment?.entity
   const notes = (key: string) => note(payload.order?.entity.notes, key) || note(payment?.notes, key)
-  const ours = notes('app') === APP && !!notes('registration_id')
   const site = deps.siteUrl(req)
+  // ours, and made by this copy of the site: test payments from a local copy also reach the live webhook, and their
+  // bookings exist only in that local database
+  const ours = notes('app') === APP && !!notes('registration_id') && notes('site') === new URL(site).host
 
   if (payment && ours && ['payment.authorized', 'payment.captured', 'order.paid'].includes(event)) {
     await settlePayment(deps, site, payment, notes('registration_id'))
