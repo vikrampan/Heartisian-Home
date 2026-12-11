@@ -38,12 +38,14 @@ export function callToAction(w: Workshop) {
   if (!w.fee_inr) return { label: 'Register for free', note: 'Free · your place is confirmed straight away.' }
   return {
     label: 'Reserve my place',
-    note: `${rupees(w.fee_inr)} · we hold your place for ${w.hold_hours_effective} hours while you pay by UPI.`,
+    note: w.pay_online
+      ? `${rupees(w.fee_inr)} · pay securely online, and your place is confirmed straight away.`
+      : `${rupees(w.fee_inr)} · we hold your place for ${w.hold_hours_effective} hours while you pay by UPI.`,
   }
 }
 
-/** The short code people add to their UPI payment, so the team can match it: "HH-096553" */
-export const paymentCode = (token: string) => `HH-${token.slice(0, 6).toUpperCase()}`
+/** The short code people add to their UPI payment, so the team can match it: "HH-096553" (also the Razorpay receipt) */
+export { paymentCode } from '../../api/_lib/format.js'
 
 
 /** Whole days from today (local) until an ISO date: 0 today, 1 tomorrow, negative once past. */
@@ -81,6 +83,13 @@ export function bookingSteps(w: Workshop): { title: string; text: string }[] {
       { title: 'Register', text: 'A two-minute form.' },
       { title: 'Confirmed instantly', text: 'Your confirmation and calendar invite arrive by email.' },
       { title: 'See you at Kanha', text: 'A reminder with practical details comes two days before.' },
+    ]
+  }
+  if (w.pay_online) {
+    return [
+      { title: 'Register', text: 'A two-minute form about you.' },
+      { title: 'Pay securely online', text: 'UPI, card or net banking, through Razorpay.' },
+      { title: "You're confirmed", text: 'Straight away, with your confirmation and calendar invite by email.' },
     ]
   }
   return [

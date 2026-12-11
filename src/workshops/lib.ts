@@ -36,7 +36,7 @@ export interface Registration extends Omit<ServerRegistration, 'workshop'> {
 
 export interface BookingView {
   registration: Registration
-  payment: { upi_id: string; payee_name: string; qr_url: string | null }
+  payment: { method: 'upi' | 'razorpay'; upi_id: string; payee_name: string; qr_url: string | null }
   contact_email: string | null
   calendar: string | null
 }

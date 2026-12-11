@@ -49,6 +49,8 @@ export interface Workshop {
   dates_tba: boolean
   /** dates or fee not fixed yet: people register interest */
   interest_only: boolean
+  /** people pay online with Razorpay (otherwise by UPI QR) */
+  pay_online: boolean
   hold_hours: number | null
   provided: string[]
   bring: string[]
@@ -82,6 +84,15 @@ export interface Registration {
   photo_consent: boolean
   amount_inr: number
   payment_reference: string | null
+  /** how it was paid, once paid: the UPI QR (checked by the team) or Razorpay */
+  payment_method: 'upi' | 'razorpay' | null
+  rzp_order_id: string | null
+  rzp_payment_id: string | null
+  /** paid online, in rupees; refunded_inr of it given back */
+  paid_inr: number
+  paid_at: string | null
+  refunded_inr: number
+  refunded_at: string | null
   hold_until: string | null
   cancel_reason: string | null
   waitlist_position: number | null
@@ -90,10 +101,14 @@ export interface Registration {
 }
 
 export interface Settings {
+  /** how people pay: online with Razorpay, or by UPI QR that the team checks */
+  payment_method: 'upi' | 'razorpay'
   upi_id: string
   payee_name: string
   upi_qr_url: string
   team_email: string
   reply_to: string
   default_hold_hours: number
+  /** set by the server for the admin: whether Razorpay keys are configured, and which kind */
+  razorpay?: { mode: 'test' | 'live'; webhook: boolean } | null
 }

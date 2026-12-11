@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 import type { Deps, OutgoingMail } from './core.js'
+import { razorpayFromEnv } from './razorpay.js'
 
 // The live setup on Vercel: Supabase for data, logins and photo storage; Resend for email.
 // The keys are read from Vercel's environment variables (see .env.example) and never reach the browser.
@@ -71,6 +72,7 @@ export function prodDeps(): Deps {
       const secret = env('CRON_SECRET')
       return !!secret && req.headers.get('authorization') === `Bearer ${secret}`
     },
+    razorpay: razorpayFromEnv(),
   }
   return cached
 }

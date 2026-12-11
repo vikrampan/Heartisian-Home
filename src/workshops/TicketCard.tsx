@@ -85,7 +85,7 @@ export default function TicketCard({ w }: { w: Workshop }) {
         <div className="mt-6 flex flex-col gap-5 border-t border-ink/10 pt-5 sm:flex-row sm:items-end sm:justify-between">
           <p className="flex items-center gap-2 text-sm text-muted">
             <Icon name="check" className="h-4 w-4 shrink-0 text-sage" />
-            {w.interest_only ? 'Register now, pay nothing yet' : w.fee_inr ? `Reserve now, pay within ${w.hold_hours_effective} hours` : 'Free · confirmed instantly'}
+            {w.interest_only ? 'Register now, pay nothing yet' : w.fee_inr ? (w.pay_online ? 'Pay securely online · confirmed instantly' : `Reserve now, pay within ${w.hold_hours_effective} hours`) : 'Free · confirmed instantly'}
           </p>
           <a href={url} onClick={onLinkClick} className={`${PRIMARY} h-12 shrink-0 px-6 text-[0.9375rem]`}>
             {!w.registration_open ? 'View details' : w.interest_only ? 'Details & register interest' : 'Details & registration'}

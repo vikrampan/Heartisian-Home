@@ -1,9 +1,62 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useLoad, type ApiError, type Settings as SettingsData } from '../lib'
 import { Spinner } from '../ui'
-import { Busy, Card, Field, Input, Note } from './kit'
+import { Badge, Busy, Card, Field, Input, Note } from './kit'
 import { BTN_PLAIN, BTN_PRIMARY } from './util'
 import { admin, uploadPhoto } from './session'
+
+// How people pay: Razorpay (confirmed automatically) or the UPI QR (the team checks each payment).
+function PaymentMethod({ form, set }: { form: SettingsData; set: <K extends keyof SettingsData>(k: K, v: SettingsData[K]) => void }) {
+  const rzp = form.razorpay
+  const option = (value: SettingsData['payment_method'], title: string, text: string, extra?: ReactNode, disabled = false) => (
+    <label
+      className={`flex gap-3 rounded-xl p-4 ring-1 transition-colors ${disabled ? 'cursor-not-allowed opacity-60 ring-ink/10' : 'cursor-pointer'} ${
+        form.payment_method === value ? 'bg-terracotta/5 ring-2 ring-terracotta' : 'ring-ink/12 hover:ring-ink/30'
+      }`}
+    >
+      <input
+        type="radio"
+        name="payment_method"
+        checked={form.payment_method === value}
+        disabled={disabled}
+        onChange={() => set('payment_method', value)}
+        className="mt-1 h-4 w-4 shrink-0 accent-[#9f5738]"
+      />
+      <span className="min-w-0">
+        <span className="block font-semibold text-ink">{title}</span>
+        <span className="mt-0.5 block text-sm leading-snug text-muted">{text}</span>
+        {extra}
+      </span>
+    </label>
+  )
+  return (
+    <fieldset>
+      <legend className="mb-3 text-sm font-semibold text-ink">How people pay</legend>
+      <div className="grid gap-3 md:grid-cols-2">
+        {option(
+          'razorpay',
+          'Online with Razorpay',
+          'UPI, cards, net banking and wallets. Places are confirmed automatically the moment people pay, and you can refund from each participant’s page.',
+          <span className="mt-2 flex flex-wrap items-center gap-2">
+            {rzp ? (
+              rzp.mode === 'live' ? <Badge label="Live keys" tone="bg-[#e1e6cc] text-[#46542a]" /> : <Badge label="Test keys: no real money moves" tone="bg-ochre-soft text-[#7a5212]" />
+            ) : (
+              <Badge label="Keys not added yet" tone="bg-ink/8 text-muted" />
+            )}
+            {rzp && !rzp.webhook && <span className="text-xs text-muted">Webhook not set up yet</span>}
+          </span>,
+          !rzp,
+        )}
+        {option('upi', 'UPI QR', 'People scan your QR, pay, and send the payment reference. You match each payment in your UPI account and confirm it here.')}
+      </div>
+      {form.payment_method === 'razorpay' && rzp?.mode === 'test' && (
+        <p className="mt-3 rounded-lg bg-ochre-soft px-3 py-2 text-sm text-[#7a5212]">
+          With test keys, the website’s checkout is in test mode: nobody can pay real money. Switch to live keys before opening registration.
+        </p>
+      )}
+    </fieldset>
+  )
+}
 
 export default function Settings({ email }: { email: string }) {
   const settings = useLoad('settings', () => admin<SettingsData>('settings'))
@@ -23,6 +76,10 @@ export default function Settings({ email }: { email: string }) {
     <div className="space-y-6">
       <h1 className="font-display text-[2rem] leading-tight text-ink">Settings</h1>
       <Card title="Payments">
+        <PaymentMethod form={form} set={set} />
+        <p className="mb-3 mt-6 text-sm font-semibold text-ink">
+          UPI QR {form.payment_method === 'razorpay' && <span className="font-normal text-muted">(kept as a backup: used only if you switch back)</span>}
+        </p>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="UPI ID people pay to" hint="Shown with a QR code on each booking page. A business (merchant) UPI ID works most reliably for payments from links.">
             <Input value={form.upi_id} onChange={(e) => set('upi_id', e.target.value)} placeholder="name@bank" />

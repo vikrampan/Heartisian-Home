@@ -131,7 +131,7 @@ export default function RegisterSheet({ workshop: w, open, onClose }: { workshop
   }
 
   const full = w.seats_left === 0
-  const submitLabel = w.interest_only ? 'Register my interest' : full ? 'Join the waitlist' : w.fee_inr ? 'Reserve my place' : 'Confirm registration'
+  const submitLabel = w.interest_only ? 'Register my interest' : full ? 'Join the waitlist' : w.fee_inr ? (w.pay_online ? 'Continue to payment' : 'Reserve my place') : 'Confirm registration'
 
   return (
     <div className={open ? '' : 'pointer-events-none'} aria-hidden={!open}>
@@ -249,7 +249,7 @@ export default function RegisterSheet({ workshop: w, open, onClose }: { workshop
               ) : (
                 <span className="flex items-center gap-1.5 text-xs leading-snug text-muted">
                   <Icon name="clock" className="h-4 w-4 shrink-0" />
-                  About 2 minutes · {w.interest_only || w.fee_inr ? 'nothing to pay now' : 'free'}
+                  About 2 minutes · {w.interest_only ? 'nothing to pay now' : w.fee_inr ? (w.pay_online ? 'then pay securely online' : 'nothing to pay now') : 'free'}
                 </span>
               )}
               <button type="submit" form="register-form" disabled={busy} className={`${PRIMARY} h-12 px-7`}>
@@ -373,6 +373,8 @@ function StepReview({ form, set, errors, w, goTo }: StepProps & { w: Workshop; g
     ? 'Nothing is charged now. You are added to the list, and as soon as registration opens we email you and invite you to book before anyone else.'
     : full
     ? 'The workshop is full, so you will join the waitlist. If a place opens up, we will email you straight away.'
+    : w.fee_inr && w.pay_online
+      ? `Next, you pay ${rupees(w.fee_inr)} securely online, by UPI, card or net banking. Your place is confirmed as soon as you pay, and we email you the details with a calendar invite.`
     : w.fee_inr
       ? `We will hold your place for ${w.hold_hours_effective} hours. Your booking page will show a UPI QR code for ${rupees(w.fee_inr)}; once you pay and send us the reference, we confirm your place by email.`
       : 'Your place is confirmed straight away, and we will email you the details with a calendar invite.'

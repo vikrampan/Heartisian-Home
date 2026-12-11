@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError,
   api,
@@ -17,13 +17,15 @@ import {
   type BookingView,
   type Registration,
 } from './lib'
+import { openCheckout, type Order } from './checkout'
 import { paymentCode } from './helpers'
 import ShareLinks from './ShareLinks'
 import { coverFor } from './photos'
 import { Icon, Loading, Page, PRIMARY, Problem, SECONDARY, Spinner } from './ui'
 
 // Each person's private page, reached from the link in their emails. It shows where their registration stands and
-// what to do next: pay by UPI, confirm an offered place, add the dates to a calendar, or cancel.
+// what to do next: pay (online with Razorpay, or by UPI QR), confirm an offered place, add the dates to a calendar,
+// or cancel.
 
 export default function BookingPage({ token, fresh }: { token: string; fresh: boolean }) {
   const { data, error, loading, set } = useLoad(`b:${token}`, () => api<BookingView>(`booking?token=${encodeURIComponent(token)}`))
@@ -41,16 +43,18 @@ export default function BookingPage({ token, fresh }: { token: string; fresh: bo
   }
 
   const act = async (action: 'pay' | 'accept' | 'cancel', reference?: string) => set(await post<BookingView>('booking', { token, action, reference }))
+  const r = data.registration
+  const online = data.payment.method === 'razorpay'
 
   return (
     <Page>
       <section className="paper min-h-[70vh] pb-20 pt-10 md:pt-14">
         <div className="container-site max-w-4xl">
           <Status view={data} fresh={fresh} />
-          <Progress r={data.registration} />
+          <Progress r={r} online={online} />
           <div className="mt-10 grid gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-start">
             <div className="space-y-6">
-              {data.registration.status === 'held' && data.registration.amount_inr > 0 && <Pay view={data} act={act} />}
+              {r.status === 'held' && r.amount_inr > 0 && (online ? <PayOnline view={data} token={token} fresh={fresh} onPaid={set} /> : <Pay view={data} act={act} />)}
               {data.registration.status === 'held' && data.registration.amount_inr === 0 && <Accept view={data} act={act} />}
               {data.registration.status === 'confirmed' && <Calendar view={data} token={token} />}
               <Details r={data.registration} />
@@ -79,16 +83,22 @@ const LOOK: Record<Registration['status'], Pick<StatusCopy, 'icon' | 'badge'>> =
   expired: { icon: 'hourglass', badge: 'bg-ink/8 text-muted' },
 }
 
-function statusCopy(r: Registration): StatusCopy {
-  return { ...statusText(r), ...LOOK[r.status] }
+function statusCopy(r: Registration, online: boolean): StatusCopy {
+  return { ...statusText(r, online), ...LOOK[r.status] }
 }
 
-function statusText(r: Registration) {
+function statusText(r: Registration, online: boolean) {
   const paid = r.amount_inr > 0
   switch (r.status) {
     case 'confirmed':
-      return { stamp: 'Confirmed', tone: 'text-[#4d5a2e] border-[#4d5a2e]', heading: `You're in, ${firstName(r.name)}`, text: 'Your place is confirmed. We will email you a reminder with the practical details two days before.' }
+      return {
+        stamp: 'Confirmed',
+        tone: 'text-[#4d5a2e] border-[#4d5a2e]',
+        heading: `You're in, ${firstName(r.name)}`,
+        text: `${r.paid_inr > 0 ? `Thank you for your payment of ${rupees(r.paid_inr)}. ` : ''}Your place is confirmed. We will email you a reminder with the practical details two days before.`,
+      }
     case 'held':
+      if (paid && online) return { stamp: 'Payment due', tone: '', heading: 'Complete your payment', text: `Pay below to confirm your place. We keep it for you until ${moment(r.hold_until)}.` }
       return paid
         ? { stamp: 'Place held', tone: 'text-terracotta border-terracotta', heading: 'Pay to confirm your place', text: `Your place is held until ${moment(r.hold_until)}. Pay by UPI below, then send us the payment reference.` }
         : { stamp: 'Place offered', tone: 'text-terracotta border-terracotta', heading: 'A place is waiting for you', text: `Please confirm it by ${moment(r.hold_until)}, or it goes to the next person waiting.` }
@@ -106,13 +116,20 @@ function statusText(r: Registration) {
     case 'cancelled':
       return { stamp: 'Cancelled', tone: 'text-muted border-muted', heading: 'This registration is cancelled', text: r.cancel_reason ?? '' }
     case 'expired':
-      return { stamp: 'Hold ended', tone: 'text-muted border-muted', heading: 'Your hold has ended', text: 'We did not receive a payment reference in time, so the place was released. If you did pay, reply to our email with your payment reference and we will sort it out.' }
+      return {
+        stamp: 'Hold ended',
+        tone: 'text-muted border-muted',
+        heading: 'Your hold has ended',
+        text: online
+          ? 'We did not receive your payment in time, so the place was released. If money left your account, reply to our email and we will sort it out.'
+          : 'We did not receive a payment reference in time, so the place was released. If you did pay, reply to our email with your payment reference and we will sort it out.',
+      }
   }
 }
 
 function Status({ view, fresh }: { view: BookingView; fresh: boolean }) {
   const r = view.registration
-  const s = statusCopy(r)
+  const s = statusCopy(r, view.payment.method === 'razorpay')
   return (
     <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-6">
       <span aria-hidden="true" className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl ${s.badge}`}>
@@ -281,6 +298,94 @@ function Pay({ view, act }: { view: BookingView; act: (a: 'pay', ref: string) =>
   )
 }
 
+// Online payment: Razorpay's checkout opens over the page. Right after registering it opens by itself, once.
+function PayOnline({ view, token, fresh, onPaid }: { view: BookingView; token: string; fresh: boolean; onPaid: (v: BookingView) => void }) {
+  const r = view.registration
+  const left = useCountdown(r.hold_until)
+  const [state, setState] = useState<'idle' | 'opening' | 'open' | 'confirming'>('idle')
+  const [problem, setProblem] = useState('')
+  const opened = useRef(false)
+
+  async function pay() {
+    setProblem('')
+    setState('opening')
+    try {
+      const order = await post<Order>('booking', { token, action: 'pay_online' })
+      await openCheckout(order, {
+        paid: async (response) => {
+          setProblem('')
+          setState('confirming')
+          try {
+            onPaid(await post<BookingView>('booking', { token, action: 'paid_online', ...response }))
+          } catch (e) {
+            setProblem((e as ApiError).message)
+            setState('idle')
+          }
+        },
+        failed: (message) => setProblem(message),
+        closed: () => setState((now) => (now === 'confirming' ? now : 'idle')),
+      })
+      setState((now) => (now === 'opening' ? 'open' : now))
+    } catch (e) {
+      setProblem((e as Error).message)
+      setState('idle')
+    }
+  }
+
+  useEffect(() => {
+    if (!fresh || opened.current) return
+    opened.current = true
+    let first = true
+    try {
+      first = !sessionStorage.getItem(`checkout:${token}`)
+      sessionStorage.setItem(`checkout:${token}`, '1')
+    } catch {
+      // private browsing: open it anyway
+    }
+    if (first) void pay()
+    // only when the page first opens after registering
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const label = {
+    idle: `Pay ${rupees(r.amount_inr)} securely`,
+    opening: 'Opening secure checkout…',
+    open: 'Complete the payment in the window',
+    confirming: 'Confirming your payment…',
+  }[state]
+
+  return (
+    <div className="overflow-hidden rounded-2xl bg-white/70 ring-1 ring-ink/8">
+      <div className="flex items-center justify-between gap-4 bg-moss px-5 py-4 text-paper sm:px-7">
+        <p className="font-display text-xl">Pay {rupees(r.amount_inr)} to confirm</p>
+        {left && <p className="shrink-0 rounded-full bg-paper/12 px-3 py-1 text-xs font-semibold">{left}</p>}
+      </div>
+      <div className="p-5 sm:p-7">
+        <button
+          type="button"
+          onClick={pay}
+          disabled={state !== 'idle'}
+          className={`${PRIMARY} h-14 w-full text-base shadow-[0_12px_24px_-12px_rgb(159_87_56/0.8)]`}
+        >
+          {state === 'idle' ? <Icon name="lock" className="h-5 w-5" /> : <Spinner className="h-5 w-5" />}
+          {label}
+        </button>
+        <p className="mt-3 text-center text-sm text-muted">UPI · Debit and credit cards · Net banking · Wallets</p>
+        {problem && (
+          <p role="alert" className="mt-4 rounded-xl bg-blush-soft px-4 py-3 text-sm text-[#8a3a26]">
+            {problem}
+          </p>
+        )}
+        <p className="mt-5 flex items-start gap-2.5 border-t border-ink/8 pt-4 text-xs leading-relaxed text-muted">
+          <Icon name="shield" className="mt-px h-4 w-4 shrink-0 text-sage" />
+          Payments are processed securely by Razorpay; we never see your card or bank details. Your place is confirmed the
+          moment you pay, and the confirmation arrives by email.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function Accept({ view, act }: { view: BookingView; act: (a: 'accept') => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
@@ -393,13 +498,13 @@ function Cancel({ r, act }: { r: Registration; act: (a: 'cancel') => Promise<voi
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const paid = r.amount_inr > 0 && (r.status === 'verifying' || r.status === 'confirmed')
+  const paid = r.paid_inr > r.refunded_inr || (r.amount_inr > 0 && (r.status === 'verifying' || r.status === 'confirmed'))
   return (
     <div className="rounded-2xl p-6 ring-1 ring-ink/10">
       <p className="font-semibold text-ink">Can't come any more?</p>
       <p className="mt-1 text-sm leading-relaxed text-muted">
         {r.status === 'waitlisted' || r.status === 'interested' ? 'You can leave the list at any time.' : 'Please let us know, so your place can go to someone waiting.'}
-        {paid && ' Our team will contact you about your payment.'}
+        {paid && ' You have paid, so our team will contact you about a refund.'}
       </p>
       {asking ? (
         <div className="mt-4 flex flex-wrap gap-2.5">
@@ -437,12 +542,13 @@ function Cancel({ r, act }: { r: Registration; act: (a: 'cancel') => Promise<voi
 }
 
 /** Where this registration is on its way to a confirmed place. */
-function Progress({ r }: { r: Registration }) {
+function Progress({ r, online }: { r: Registration; online: boolean }) {
   const paid = r.amount_inr > 0
+  const paying = online || r.payment_method === 'razorpay' ? ['Registered', 'Paid', 'Confirmed'] : ['Place reserved', 'Payment sent', 'Confirmed']
   const flows: Partial<Record<Registration['status'], [string[], number]>> = {
-    held: paid ? [['Place reserved', 'Payment sent', 'Confirmed'], 1] : [['Place offered', 'Confirmed'], 1],
-    verifying: [['Place reserved', 'Payment sent', 'Confirmed'], 2],
-    confirmed: paid ? [['Place reserved', 'Payment sent', 'Confirmed'], 3] : [['Registered', 'Confirmed'], 2],
+    held: paid ? [paying, 1] : [['Place offered', 'Confirmed'], 1],
+    verifying: [paying, 2],
+    confirmed: paid ? [paying, 3] : [['Registered', 'Confirmed'], 2],
     waitlisted: [['On the waitlist', 'Place offered', 'Confirmed'], 1],
     interested: [['On the list', 'Details announced', 'Place offered'], 1],
   }

@@ -180,6 +180,13 @@ const EVENT_WORDS: Record<string, string> = {
   undo_check_in: 'Check-in undone',
   note: 'Note updated',
   workshop_cancelled: 'Workshop cancelled',
+  paid_online: 'Paid online and confirmed',
+  extra_payment: 'Paid again (already paid): refund it',
+  paid_after_cancel: 'Paid after cancelling: refund or offer the place',
+  payment_failed: 'An online payment attempt failed',
+  refund: 'Refunded',
+  refund_processed: 'Refund completed by Razorpay',
+  refund_failed: 'Refund failed',
 }
 
 function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seatsLeft: number; ready: boolean; onClose: () => void; onChange: () => void }) {
@@ -198,6 +205,20 @@ function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seats
       onChange()
     } catch (e) {
       setProblem((e as ApiError).message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // the refund's own error shows next to it, where the team is looking
+  async function refund(amount_inr: number, note: string) {
+    setBusy('refund')
+    try {
+      set(await admin<DetailData>('refund', { id, amount_inr, note }))
+      onChange()
+      return null
+    } catch (e) {
+      return (e as ApiError).message
     } finally {
       setBusy('')
     }
@@ -299,6 +320,7 @@ function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seats
             <Row k="Photo consent" v={r.photo_consent ? 'Yes' : 'No'} />
             <Row k="Fee" v={paid ? `${rupees(r.amount_inr)}${r.payment_reference ? ` · reference ${r.payment_reference}` : ''}` : 'Free'} />
           </Section>
+          {r.rzp_payment_id && <Payment r={r} busy={busy} onRefund={refund} />}
 
           <section>
             <label htmlFor="private-note" className="mb-1.5 block text-sm font-semibold text-ink">
@@ -317,7 +339,7 @@ function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seats
                   <span className="font-semibold text-ink">{EVENT_WORDS[e.kind] ?? e.kind}</span>
                   {e.detail && e.kind !== 'note' && <span className="text-muted"> · {e.detail}</span>}
                   <span className="block text-xs text-muted">
-                    {moment(e.at)} · {e.actor === 'participant' ? 'by them' : e.actor === 'system' ? 'automatic' : e.actor}
+                    {moment(e.at)} · {e.actor === 'participant' ? 'by them' : e.actor === 'system' ? 'automatic' : e.actor === 'razorpay' ? 'Razorpay' : e.actor}
                   </span>
                 </li>
               ))}
@@ -342,6 +364,77 @@ function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seats
         </div>
       )}
     </Drawer>
+  )
+}
+
+// A payment made online: where to find it in Razorpay, and refunds.
+function Payment({ r, busy, onRefund }: { r: Registration; busy: string; onRefund: (amount: number, note: string) => Promise<string | null> }) {
+  const left = r.paid_inr - r.refunded_inr
+  const [open, setOpen] = useState(false)
+  const [amount, setAmount] = useState(String(left))
+  const [why, setWhy] = useState('')
+  const [problem, setProblem] = useState('')
+  return (
+    <Section title="Online payment">
+      <Row k="Paid" v={`${rupees(r.paid_inr)}${r.paid_at ? ` · ${moment(r.paid_at)}` : ''}`} />
+      <Row
+        k="Razorpay payment"
+        v={
+          <a href={`https://dashboard.razorpay.com/app/payments/${r.rzp_payment_id}`} target="_blank" rel="noopener noreferrer" className="text-terracotta hover:underline">
+            {r.rzp_payment_id}
+          </a>
+        }
+      />
+      {r.refunded_inr > 0 && <Row k="Refunded" v={`${rupees(r.refunded_inr)}${r.refunded_at ? ` · ${moment(r.refunded_at)}` : ''}`} />}
+      {left > 0 && (
+        <div className="py-3">
+          {!open ? (
+            <button type="button" onClick={() => setOpen(true)} className={BTN_DANGER}>
+              Refund…
+            </button>
+          ) : (
+            <div className="space-y-2 rounded-lg bg-paper/70 p-3">
+              <label className="block text-sm font-semibold text-ink" htmlFor="refund-amount">
+                Amount to refund (₹, up to {left.toLocaleString('en-IN')})
+              </label>
+              <input
+                id="refund-amount"
+                type="number"
+                min={1}
+                max={left}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="h-10 w-40 rounded-lg border border-ink/15 bg-white px-3 text-[0.9375rem] text-ink outline-none focus:border-terracotta"
+              />
+              <label className="block text-sm font-semibold text-ink" htmlFor="refund-why">
+                Reason (included in the email to them, optional)
+              </label>
+              <TextArea id="refund-why" value={why} onChange={(e) => setWhy(e.target.value)} />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!!busy || !(Number(amount) >= 1 && Number(amount) <= left)}
+                  onClick={async () => {
+                    if (!window.confirm(`Refund ${rupees(Number(amount))} to ${r.name}? Razorpay sends it back to the account they paid from. This cannot be undone.`)) return
+                    const failed = await onRefund(Number(amount), why)
+                    setProblem(failed ?? '')
+                    if (!failed) setOpen(false)
+                  }}
+                  className={BTN_PRIMARY}
+                >
+                  {busy === 'refund' && <Spinner className="h-4 w-4" />} Refund {Number(amount) >= 1 ? rupees(Number(amount)) : ''}
+                </button>
+                <button type="button" onClick={() => setOpen(false)} className={BTN_PLAIN}>
+                  Not now
+                </button>
+              </div>
+              {problem && <Note>{problem}</Note>}
+              <p className="text-xs text-muted">They get an email with the refund reference. It usually reaches them in 5 to 7 working days.</p>
+            </div>
+          )}
+        </div>
+      )}
+    </Section>
   )
 }
 

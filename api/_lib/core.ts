@@ -1,7 +1,8 @@
 import { googleCalendarUrl, ics } from './calendar.js'
 import { coverStill, previewImage } from './covers.js'
 import { participantEmail, teamEmail, type ParticipantTemplate, type TeamTemplate } from './emails.js'
-import { dateRange, escapeHtml, feeLabel } from './format.js'
+import { dateRange, escapeHtml, feeLabel, paymentCode } from './format.js'
+import { note, RazorpayError, type Razorpay, type RazorpayPayment } from './razorpay.js'
 import type { Registration, Settings, Workshop } from './types.js'
 import { checkRegistration, str, type RegistrationForm } from './validate.js'
 
@@ -29,9 +30,11 @@ export interface Deps {
   uploadTarget(path: string): Promise<{ path: string; token: string; publicUrl: string } | { inline: true }>
   siteUrl(req: Request): string
   cronAuthorized(req: Request): boolean
+  /** Razorpay, when its keys are set */
+  razorpay: Razorpay | null
 }
 
-export type Route = 'workshops' | 'preview' | 'register' | 'booking' | 'admin' | 'cron'
+export type Route = 'workshops' | 'preview' | 'register' | 'booking' | 'razorpay' | 'admin' | 'cron'
 
 // ---- responses ----------------------------------------------------------------------------------------------
 
@@ -73,10 +76,16 @@ const ERRORS: Record<string, [number, string]> = {
   cannot_remove_self: [409, 'You cannot remove yourself.'],
   trainer_not_found: [404, 'That trainer no longer exists.'],
   unknown_action: [400, 'Unknown action.'],
+  online_payment_off: [409, 'Online payment is not available right now. Please reload the page.'],
+  refund_too_large: [400, 'That is more than is left to refund.'],
 }
 
 function fromDbError(e: unknown): HttpError {
   if (e instanceof HttpError) return e
+  if (e instanceof RazorpayError) {
+    console.error('[workshops] razorpay', e.status, e.message)
+    return new HttpError(502, `Razorpay: ${e.message}`)
+  }
   const message = e instanceof Error ? e.message : String(e)
   if (ERRORS[message]) return new HttpError(...ERRORS[message])
   if (/workshops_slug_key|trainers_slug_key/.test(message)) return new HttpError(409, 'That web address is already used. Choose another.')
@@ -111,8 +120,9 @@ async function mail(
   reg: Registration,
   template: ParticipantTemplate,
   note?: string,
+  refund?: { amount: number; id: string },
 ) {
-  const rendered = participantEmail(template, { reg, site, settings: s, note })
+  const rendered = participantEmail(template, { reg, site, settings: s, note, refund })
   const attachments: OutgoingMail['attachments'] = []
   if (template === 'confirmed' || template === 'reminder') {
     const file = ics(reg.workshop, reg.id, `${site}/booking/${reg.token}`)
@@ -121,9 +131,9 @@ async function mail(
   await deliver(deps, { to: reg.email, template, replyTo: s.reply_to || undefined, attachments, ...rendered }, reg.id)
 }
 
-async function alertTeam(deps: Deps, site: string, s: Settings, reg: Registration, template: TeamTemplate, waitlist?: number) {
+async function alertTeam(deps: Deps, site: string, s: Settings, reg: Registration, template: TeamTemplate, waitlist?: number, note?: string) {
   if (!s.team_email) return
-  const rendered = teamEmail(template, { reg, site, settings: s, waitlist })
+  const rendered = teamEmail(template, { reg, site, settings: s, waitlist, note })
   await deliver(deps, { to: s.team_email, template, replyTo: reg.email, ...rendered }, reg.id)
 }
 
@@ -317,11 +327,17 @@ async function booking(req: Request, deps: Deps) {
   }
   if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed')
 
-  const { token, action, reference } = await body<{ token: string; action: string; reference?: string }>(req)
+  const input = await body<{ token: string; action: string; reference?: string } & Record<string, unknown>>(req)
+  const { token, action, reference } = input
   const site = deps.siteUrl(req)
   const s = await settings(deps)
   type Result = { registration: Registration; expired: Registration[]; freed_place?: boolean; waitlist?: number }
   let result: Result
+  if (action === 'pay_online') return json(await startOnlinePayment(deps, site, s, token))
+  if (action === 'paid_online') {
+    await onlinePaymentReturned(deps, site, token, input)
+    return json(await bookingView(deps, req, token))
+  }
   if (action === 'pay') {
     result = await deps.rpc<Result>('submit_payment', { token, reference: str(reference, 80) })
     await mailExpired(deps, site, s, result.expired)
@@ -340,6 +356,142 @@ async function booking(req: Request, deps: Deps) {
     throw new HttpError(400, 'Unknown action.')
   }
   return json(await bookingView(deps, req, token))
+}
+
+// ---- online payment (Razorpay) ------------------------------------------------------------------------------
+// 1. The booking page asks for an order (startOnlinePayment) and opens Razorpay's checkout with it.
+// 2. When the person has paid, checkout hands the page a payment id and a signature, which the page sends here
+//    (onlinePaymentReturned). We check the signature, then ask Razorpay about the payment itself.
+// 3. Razorpay also tells us through its webhook (razorpay below), in case the page is closed before step 2.
+// Both end in settlePayment, and the database records each payment once, so nobody is emailed twice.
+
+/** Marks our orders, so the webhook leaves alone payments the same Razorpay account takes for anything else. */
+const APP = 'heartisan-workshops'
+
+function razorpayOrFail(deps: Deps) {
+  if (!deps.razorpay) throw new HttpError(503, 'Online payment is not set up yet. Please try again later.')
+  return deps.razorpay
+}
+
+async function startOnlinePayment(deps: Deps, site: string, s: Settings, token: string) {
+  const rzp = razorpayOrFail(deps)
+  const first = await deps.rpc<{ registration: Registration; expired: Registration[] }>('payment_start', { token })
+  await mailExpired(deps, site, s, first.expired)
+  const reg = first.registration
+  const order = await rzp.createOrder({
+    amount: reg.amount_inr * 100,
+    receipt: paymentCode(reg.token),
+    notes: { app: APP, registration_id: reg.id, workshop: reg.workshop.title.slice(0, 250), email: reg.email },
+  })
+  await deps.rpc('payment_start', { token, order_id: order.id })
+  return {
+    key: rzp.keyId,
+    order_id: order.id,
+    amount: order.amount,
+    currency: order.currency,
+    name: 'Heartisan Home',
+    description: reg.workshop.title.slice(0, 250),
+    image: `${site}/favicon-192.png`,
+    prefill: { name: reg.name, email: reg.email, contact: reg.phone.replace(/[^\d+]/g, '') },
+    notes: { app: APP, registration_id: reg.id },
+  }
+}
+
+async function onlinePaymentReturned(deps: Deps, site: string, token: string, input: Record<string, unknown>) {
+  const rzp = razorpayOrFail(deps)
+  const orderId = str(input.razorpay_order_id, 64)
+  const paymentId = str(input.razorpay_payment_id, 64)
+  const signature = str(input.razorpay_signature, 256)
+  if (!orderId || !paymentId || !rzp.checkoutSignatureOk(orderId, paymentId, signature)) {
+    throw new HttpError(400, 'We could not verify this payment. If money left your account, please email us and we will sort it out.')
+  }
+  const view = await deps.rpc<BookingView>('booking', { token })
+  const reg = view.registration
+  const payment = await rzp.payment(paymentId)
+  if (payment.order_id !== orderId || (note(payment.notes, 'registration_id') !== reg.id && reg.rzp_order_id !== orderId)) {
+    throw new HttpError(400, 'This payment belongs to a different booking.')
+  }
+  const settled = await settlePayment(deps, site, payment, reg.id)
+  if (!settled) throw new HttpError(402, 'Razorpay has not completed this payment. If money left your account, it is returned automatically.')
+}
+
+type PaymentOutcome = 'confirmed' | 'already_recorded' | 'extra_payment' | 'paid_after_cancel'
+
+/** Captures the payment if needed, records it, and sends the emails. Null if the payment is not complete. */
+async function settlePayment(deps: Deps, site: string, given: RazorpayPayment, registrationId: string) {
+  const rzp = razorpayOrFail(deps)
+  let payment = given
+  if (payment.status === 'authorized') {
+    try {
+      payment = await rzp.capture(payment.id, payment.amount)
+    } catch (e) {
+      // captured meanwhile, by Razorpay's automatic capture or by the other path: ask again
+      if (!(e instanceof RazorpayError)) throw e
+      payment = await rzp.payment(payment.id)
+    }
+  }
+  if (payment.status !== 'captured' && payment.status !== 'refunded') return null
+  const result = await deps.rpc<{ outcome: PaymentOutcome; registration: Registration; expired: Registration[] }>('payment_record', {
+    registration_id: registrationId,
+    order_id: payment.order_id,
+    payment_id: payment.id,
+    amount_inr: Math.round(payment.amount / 100),
+  })
+  const s = await settings(deps)
+  await mailExpired(deps, site, s, result.expired)
+  const reg = result.registration
+  if (result.outcome === 'confirmed') {
+    await mail(deps, site, s, reg, 'confirmed')
+    await alertTeam(deps, site, s, reg, 'team_paid')
+  } else if (result.outcome === 'extra_payment') {
+    await alertTeam(deps, site, s, reg, 'team_payment_issue', undefined,
+      `${reg.name} paid again (${payment.id}, ${payment.amount / 100} rupees) for a place that was already paid for. Refund it from the Razorpay dashboard.`)
+  } else if (result.outcome === 'paid_after_cancel') {
+    await alertTeam(deps, site, s, reg, 'team_payment_issue', undefined,
+      `${reg.name} paid (${payment.id}) after their registration was cancelled. Refund it from the admin, or offer them the place again.`)
+  }
+  return result
+}
+
+interface WebhookEvent {
+  event: string
+  payload: {
+    payment?: { entity: RazorpayPayment }
+    order?: { entity: { id: string; notes: RazorpayPayment['notes'] } }
+    refund?: { entity: { id: string; payment_id: string; amount: number; notes: RazorpayPayment['notes'] } }
+  }
+}
+
+// Razorpay's webhook. Answers 200 to everything it should not retry; a database or network failure throws, and
+// Razorpay sends the event again later.
+async function razorpay(req: Request, deps: Deps) {
+  if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed')
+  const rzp = razorpayOrFail(deps)
+  const raw = await req.text()
+  if (!rzp.webhookSignatureOk(raw, req.headers.get('x-razorpay-signature') ?? '')) throw new HttpError(400, 'Invalid signature.')
+  const { event, payload } = JSON.parse(raw) as WebhookEvent
+  const payment = payload.payment?.entity
+  const notes = (key: string) => note(payload.order?.entity.notes, key) || note(payment?.notes, key)
+  const ours = notes('app') === APP && !!notes('registration_id')
+  const site = deps.siteUrl(req)
+
+  if (payment && ours && ['payment.authorized', 'payment.captured', 'order.paid'].includes(event)) {
+    await settlePayment(deps, site, payment, notes('registration_id'))
+  } else if (payment && ours && event === 'payment.failed') {
+    await deps.rpc('payment_event', {
+      registration_id: notes('registration_id'),
+      kind: 'payment_failed',
+      detail: [payment.method, payment.error_description].filter(Boolean).join(' · '),
+    })
+  } else if (payload.refund && (event === 'refund.processed' || event === 'refund.failed')) {
+    const refund = payload.refund.entity
+    await deps.rpc('payment_event', {
+      payment_id: refund.payment_id,
+      kind: event === 'refund.processed' ? 'refund_processed' : 'refund_failed',
+      detail: `${refund.id} · ₹${refund.amount / 100}`,
+    })
+  }
+  return json({ ok: true })
 }
 
 // ---- admin --------------------------------------------------------------------------------------------------
@@ -381,7 +533,28 @@ async function admin(req: Request, deps: Deps) {
   const site = deps.siteUrl(req)
 
   if (action === 'me') return json({ email })
+  if (action === 'settings' || action === 'save_settings') {
+    if (action === 'save_settings' && payload.payment_method === 'razorpay' && !deps.razorpay) {
+      throw new HttpError(409, 'Add the Razorpay keys to the website first (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel).')
+    }
+    const saved = await deps.rpc<Settings>(ADMIN_CALLS[action], p)
+    return json({ ...saved, razorpay: deps.razorpay ? { mode: deps.razorpay.mode, webhook: deps.razorpay.webhook } : null })
+  }
   if (ADMIN_CALLS[action]) return json(await deps.rpc(ADMIN_CALLS[action], p))
+
+  if (action === 'refund') {
+    const rzp = razorpayOrFail(deps)
+    const { registration: reg } = await deps.rpc<{ registration: Registration }>('admin_registration', { id: payload.id })
+    const amount = Math.round(Number(payload.amount_inr))
+    const left = reg.paid_inr - reg.refunded_inr
+    if (!reg.rzp_payment_id || left <= 0) throw new HttpError(409, 'There is no online payment left to refund on this registration.')
+    if (!Number.isFinite(amount) || amount < 1 || amount > left) throw new HttpError(400, `Enter an amount from 1 to ${left}.`)
+    const why = str(payload.note, 200)
+    const refund = await rzp.refund(reg.rzp_payment_id, amount * 100, { app: APP, registration_id: reg.id, by: email, ...(why ? { reason: why } : {}) })
+    const { registration } = await deps.rpc<{ registration: Registration }>('admin_refund_record', { id: reg.id, amount_inr: amount, refund_id: refund.id, note: why, actor: email })
+    if (payload.notify !== false) await mail(deps, site, await settings(deps), registration, 'refunded', why || undefined, { amount, id: refund.id })
+    return json(await deps.rpc('admin_registration', { id: reg.id }))
+  }
 
   if (action === 'workshop_status') {
     const result = await deps.rpc<{ workshop: unknown; cancelled_registrations: Registration[] }>('admin_workshop_status', p)
@@ -446,7 +619,7 @@ async function cron(req: Request, deps: Deps) {
 
 // ---- entry --------------------------------------------------------------------------------------------------
 
-const ROUTES: Record<Route, (req: Request, deps: Deps) => Promise<Response>> = { workshops, preview, register, booking, admin, cron }
+const ROUTES: Record<Route, (req: Request, deps: Deps) => Promise<Response>> = { workshops, preview, register, booking, razorpay, admin, cron }
 
 export async function handle(route: Route, req: Request, getDeps: () => Deps): Promise<Response> {
   try {

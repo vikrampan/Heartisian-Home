@@ -18,8 +18,9 @@ export type ParticipantTemplate =
   | 'workshop_cancelled'
   | 'booking_link'
   | 'interested'
+  | 'refunded'
 
-export type TeamTemplate = 'team_registration' | 'team_payment' | 'team_cancelled'
+export type TeamTemplate = 'team_registration' | 'team_payment' | 'team_paid' | 'team_payment_issue' | 'team_cancelled'
 
 export interface EmailContext {
   reg: Registration
@@ -29,6 +30,8 @@ export interface EmailContext {
   note?: string
   /** people waiting, for the team's cancellation alert */
   waitlist?: number
+  /** a refund just made, for the refund email */
+  refund?: { amount: number; id: string }
 }
 
 export interface RenderedEmail {
@@ -66,7 +69,10 @@ function workshopFacts(c: EmailContext): [string, string][] {
   ]
 }
 
+const online = (c: EmailContext) => c.settings.payment_method === 'razorpay'
+
 function paymentFacts(c: EmailContext): [string, string][] {
+  if (online(c)) return [['Amount', rupees(c.reg.amount_inr)], ['Pay by', moment(c.reg.hold_until)]]
   return [
     ['Amount', rupees(c.reg.amount_inr)],
     ['Pay to (UPI)', c.settings.upi_id],
@@ -82,6 +88,8 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
   const w = reg.workshop
   const hi = `Dear ${firstName(reg.name)},`
   const paid = reg.amount_inr > 0
+  // money has reached us for this booking (online, or a UPI reference sent)
+  const hasPaid = reg.paid_inr > 0 || !!reg.payment_reference
   const stay = reg.needs_stay ? ['You asked for help with a stay at Kanha. Our team will be in touch about it.'] : []
 
   switch (t) {
@@ -90,8 +98,14 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         subject: `You're in: ${w.title}`,
         eyebrow: 'Place confirmed',
         heading: `See you at Kanha, ${firstName(reg.name)}`,
-        paragraphs: [hi, `Your place on ${w.title} is confirmed. A calendar invite is attached.`, ...stay],
-        facts: workshopFacts(c),
+        paragraphs: [
+          hi,
+          reg.paid_inr > 0
+            ? `Thank you for your payment of ${rupees(reg.paid_inr)}. Your place on ${w.title} is confirmed, and a calendar invite is attached.`
+            : `Your place on ${w.title} is confirmed. A calendar invite is attached.`,
+          ...stay,
+        ],
+        facts: [...workshopFacts(c), ...(reg.rzp_payment_id ? [['Payment', `${rupees(reg.paid_inr)} · ${reg.rzp_payment_id}`] as [string, string]] : [])],
         button: { label: 'View your booking', url: bookingUrl(c) },
         after: ['We will send a reminder with the practical details two days before the workshop.', CAMPUS],
       }
@@ -102,7 +116,9 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         heading: `Your place is held until ${moment(reg.hold_until)}`,
         paragraphs: [
           hi,
-          `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} by UPI, then enter the payment reference (UTR) on your booking page.`,
+          online(c)
+            ? `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} online from your booking page, by UPI, card or net banking. Your place is confirmed as soon as you pay.`
+            : `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} by UPI, then enter the payment reference (UTR) on your booking page.`,
         ],
         facts: paymentFacts(c),
         button: { label: 'Pay and confirm', url: bookingUrl(c) },
@@ -168,7 +184,7 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         paragraphs: [
           hi,
           `Your registration for ${w.title} has been cancelled${c.note ? `: ${c.note}` : '.'}`,
-          ...(paid && reg.payment_reference ? ['If you have already paid, our team will contact you about your payment.'] : []),
+          ...(paid && hasPaid ? ['You have paid for this place, so our team will contact you about a refund.'] : []),
         ],
         button: { label: 'See upcoming workshops', url: `${c.site}/workshops` },
       }
@@ -179,8 +195,8 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         heading: 'We could not keep your place',
         paragraphs: [
           hi,
-          `Your place on ${w.title} was held until ${moment(reg.hold_until)}, and we did not receive a payment reference in time, so it has gone to the next person waiting.`,
-          'If you did pay, reply to this email with your payment reference and we will sort it out.',
+          `Your place on ${w.title} was held until ${moment(reg.hold_until)}, and we did not receive your payment in time, so it has been released.`,
+          online(c) ? 'If money left your account, reply to this email and we will sort it out.' : 'If you did pay, reply to this email with your payment reference and we will sort it out.',
         ],
         button: { label: 'View the workshop', url: workshopUrl(c) },
       }
@@ -208,7 +224,7 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         paragraphs: [
           hi,
           `We are sorry: ${w.title}, planned for ${dateRange(w.starts_on, w.ends_on)}, will not go ahead.`,
-          ...(paid && reg.payment_reference ? ['If you have paid, our team will contact you about a refund.'] : []),
+          ...(paid && hasPaid ? ['You have paid for this place, so our team will contact you about a refund.'] : []),
         ],
         button: { label: 'See upcoming workshops', url: `${c.site}/workshops` },
       }
@@ -226,6 +242,23 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         facts: workshopFacts(c),
         button: { label: 'View your registration', url: bookingUrl(c) },
         after: [CAMPUS],
+      }
+    case 'refunded':
+      return {
+        subject: `Refund on its way: ${w.title}`,
+        eyebrow: 'Refund',
+        heading: `We have refunded ${rupees(c.refund?.amount ?? 0)}`,
+        paragraphs: [
+          hi,
+          `We have refunded ${rupees(c.refund?.amount ?? 0)} for ${w.title}${c.note ? `: ${c.note}` : '.'}`,
+          'It goes back to the account or card you paid from, usually within 5 to 7 working days.',
+        ],
+        facts: [
+          ['Refund', rupees(c.refund?.amount ?? 0)],
+          ['Refund reference', c.refund?.id ?? ''],
+          ['Original payment', reg.rzp_payment_id ?? ''],
+        ],
+        button: { label: 'View your booking', url: bookingUrl(c) },
       }
     case 'booking_link':
       return {
@@ -278,6 +311,29 @@ function teamParts(t: TeamTemplate, c: EmailContext): Parts {
         ],
         button: { label: 'Check in admin', url: admin },
       }
+    case 'team_paid':
+      return {
+        subject: `Paid and confirmed: ${rupees(reg.paid_inr)} from ${reg.name}`,
+        eyebrow: 'Paid online',
+        heading: `${reg.name} paid and is confirmed`,
+        paragraphs: ['Paid through Razorpay, so the place was confirmed automatically. Nothing to check.'],
+        facts: [
+          ['Amount', rupees(reg.paid_inr)],
+          ['Razorpay payment', reg.rzp_payment_id ?? ''],
+          ['Workshop', w.title],
+          ...person,
+        ],
+        button: { label: 'Open in admin', url: admin },
+      }
+    case 'team_payment_issue':
+      return {
+        subject: `Payment needs a look: ${reg.name} · ${w.title}`,
+        eyebrow: 'Payment to look at',
+        heading: 'A payment needs your attention',
+        paragraphs: [c.note ?? ''],
+        facts: [['Workshop', w.title], ['Email', reg.email], ['Status', reg.status]],
+        button: { label: 'Open in admin', url: admin },
+      }
     case 'team_cancelled':
       return {
         subject: `Cancelled: ${reg.name} · ${w.title}`,
@@ -287,6 +343,7 @@ function teamParts(t: TeamTemplate, c: EmailContext): Parts {
           c.waitlist
             ? `A place is free, and ${c.waitlist} ${c.waitlist === 1 ? 'person is' : 'people are'} on the waitlist. Offer it from the admin.`
             : 'A place is free again.',
+          ...(reg.paid_inr > reg.refunded_inr ? [`They paid ${rupees(reg.paid_inr - reg.refunded_inr)} online. Refund it from their page in the admin, as your refund policy allows.`] : []),
         ],
         facts: [['Workshop', w.title], ['Email', reg.email]],
         button: { label: 'Open in admin', url: admin },

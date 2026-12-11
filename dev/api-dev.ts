@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { handle, type Deps, type Route } from '../api/_lib/core.js'
 import { prodDeps } from '../api/_lib/prod.js'
+import { razorpayFromEnv } from '../api/_lib/razorpay.js'
 
 // Local development only (loaded by the dev server in vite.config.ts, never deployed).
 // Without Supabase keys in .env.local, the workshop routes run against an in-process Postgres kept in .dev-db/,
@@ -67,6 +68,9 @@ function localDeps(): Deps {
     cronAuthorized() {
       return true
     },
+    // Razorpay's test keys work locally too; its webhook cannot reach this computer, so the booking page's own
+    // check is what confirms a payment here
+    razorpay: razorpayFromEnv(),
   }
 }
 
@@ -83,7 +87,7 @@ export async function serve(req: IncomingMessage, res: ServerResponse) {
   }
 
   const route = url.pathname.replace(/^\/api\//, '').replace(/\/$/, '') as Route
-  if (!['workshops', 'preview', 'register', 'booking', 'admin', 'cron'].includes(route)) {
+  if (!['workshops', 'preview', 'register', 'booking', 'razorpay', 'admin', 'cron'].includes(route)) {
     res.statusCode = 404
     res.end('Not found')
     return

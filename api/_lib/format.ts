@@ -57,6 +57,9 @@ export const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`
 export const feeLabel = (w: { fee_inr: number; fee_tba: boolean }) =>
   w.fee_tba ? 'Fee to be announced' : w.fee_inr ? rupees(w.fee_inr) : 'Free'
 
+/** The short code a booking is known by: the UPI payment note, the Razorpay receipt. */
+export const paymentCode = (token: string) => `HH-${token.slice(0, 6).toUpperCase()}`
+
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name
 
 export function escapeHtml(s: string): string {
