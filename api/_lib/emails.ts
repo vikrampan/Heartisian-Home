@@ -69,10 +69,13 @@ function workshopFacts(c: EmailContext): [string, string][] {
   ]
 }
 
-const online = (c: EmailContext) => c.settings.payment_method === 'razorpay'
+/** Razorpay is offered (on its own, or with the UPI QR as a second choice). */
+const online = (c: EmailContext) => c.settings.payment_method !== 'upi'
+/** The UPI QR is offered (on its own, or next to Razorpay). */
+const upi = (c: EmailContext) => c.settings.payment_method !== 'razorpay'
 
 function paymentFacts(c: EmailContext): [string, string][] {
-  if (online(c)) return [['Amount', rupees(c.reg.amount_inr)], ['Pay by', moment(c.reg.hold_until)]]
+  if (!upi(c)) return [['Amount', rupees(c.reg.amount_inr)], ['Pay by', moment(c.reg.hold_until)]]
   return [
     ['Amount', rupees(c.reg.amount_inr)],
     ['Pay to (UPI)', c.settings.upi_id],
@@ -119,6 +122,9 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
           online(c)
             ? `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} online from your booking page, by UPI, card or net banking. Your place is confirmed as soon as you pay.`
             : `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} by UPI, then enter the payment reference (UTR) on your booking page.`,
+          ...(online(c) && upi(c)
+            ? ['If you prefer, you can instead pay to our UPI ID below and enter the payment reference (UTR) on your booking page. We confirm those payments by hand, usually within a day.']
+            : []),
         ],
         facts: paymentFacts(c),
         button: { label: 'Pay and confirm', url: bookingUrl(c) },
@@ -196,7 +202,11 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         paragraphs: [
           hi,
           `Your place on ${w.title} was held until ${moment(reg.hold_until)}, and we did not receive your payment in time, so it has been released.`,
-          online(c) ? 'If money left your account, reply to this email and we will sort it out.' : 'If you did pay, reply to this email with your payment reference and we will sort it out.',
+          !online(c)
+            ? 'If you did pay, reply to this email with your payment reference and we will sort it out.'
+            : upi(c)
+              ? 'If money left your account, reply to this email (with the payment reference if you paid by UPI) and we will sort it out.'
+              : 'If money left your account, reply to this email and we will sort it out.',
         ],
         button: { label: 'View the workshop', url: workshopUrl(c) },
       }

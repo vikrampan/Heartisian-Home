@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react'
-import type { Registration as ServerRegistration, Workshop as ServerWorkshop } from '../../api/_lib/types.js'
+import type { PaymentMethod, Registration as ServerRegistration, Workshop as ServerWorkshop } from '../../api/_lib/types.js'
 
 // Shared by the workshop pages and the admin: the data shapes, calls to /api, and a very small router.
 // The formatting and calendar helpers are the same files the server uses for emails.
 export { dateRange, clock, timings, moment, rupees, feeLabel, firstName, BACKGROUNDS, EXPERIENCE } from '../../api/_lib/format.js'
 export { place } from '../../api/_lib/calendar.js'
-export type { Trainer, Day, Session, Status, Settings } from '../../api/_lib/types.js'
+export type { Trainer, Day, Session, Status, Settings, PaymentMethod } from '../../api/_lib/types.js'
 
 export interface Workshop extends ServerWorkshop {
   level: string
@@ -36,7 +36,7 @@ export interface Registration extends Omit<ServerRegistration, 'workshop'> {
 
 export interface BookingView {
   registration: Registration
-  payment: { method: 'upi' | 'razorpay'; upi_id: string; payee_name: string; qr_url: string | null }
+  payment: { method: PaymentMethod; upi_id: string; payee_name: string; qr_url: string | null }
   contact_email: string | null
   calendar: string | null
 }

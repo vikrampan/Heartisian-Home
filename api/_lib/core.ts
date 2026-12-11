@@ -77,6 +77,7 @@ const ERRORS: Record<string, [number, string]> = {
   trainer_not_found: [404, 'That trainer no longer exists.'],
   unknown_action: [400, 'Unknown action.'],
   online_payment_off: [409, 'Online payment is not available right now. Please reload the page.'],
+  upi_payment_off: [409, 'Please pay online from your booking page. Reload the page to see the payment button.'],
   refund_too_large: [400, 'That is more than is left to refund.'],
 }
 
@@ -534,8 +535,11 @@ async function admin(req: Request, deps: Deps) {
 
   if (action === 'me') return json({ email })
   if (action === 'settings' || action === 'save_settings') {
-    if (action === 'save_settings' && payload.payment_method === 'razorpay' && !deps.razorpay) {
+    if (action === 'save_settings' && payload.payment_method !== 'upi' && !deps.razorpay) {
       throw new HttpError(409, 'Add the Razorpay keys to the website first (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel).')
+    }
+    if (action === 'save_settings' && payload.payment_method === 'both' && !str(payload.upi_id, 100)) {
+      throw new HttpError(400, 'Add your UPI ID below to offer both ways to pay.')
     }
     const saved = await deps.rpc<Settings>(ADMIN_CALLS[action], p)
     return json({ ...saved, razorpay: deps.razorpay ? { mode: deps.razorpay.mode, webhook: deps.razorpay.webhook } : null })

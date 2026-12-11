@@ -100,9 +100,11 @@ export interface Registration {
   workshop: Workshop
 }
 
+export type PaymentMethod = 'upi' | 'razorpay' | 'both'
+
 export interface Settings {
-  /** how people pay: online with Razorpay, or by UPI QR that the team checks */
-  payment_method: 'upi' | 'razorpay'
+  /** how people pay: online with Razorpay, by UPI QR that the team checks, or either (both) */
+  payment_method: PaymentMethod
   upi_id: string
   payee_name: string
   upi_qr_url: string

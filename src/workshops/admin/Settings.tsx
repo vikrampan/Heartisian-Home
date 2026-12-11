@@ -5,9 +5,19 @@ import { Badge, Busy, Card, Field, Input, Note } from './kit'
 import { BTN_PLAIN, BTN_PRIMARY } from './util'
 import { admin, uploadPhoto } from './session'
 
-// How people pay: Razorpay (confirmed automatically) or the UPI QR (the team checks each payment).
+// How people pay: Razorpay (confirmed automatically), the UPI QR (the team checks each payment), or both.
 function PaymentMethod({ form, set }: { form: SettingsData; set: <K extends keyof SettingsData>(k: K, v: SettingsData[K]) => void }) {
   const rzp = form.razorpay
+  const keys = (
+    <span className="mt-2 flex flex-wrap items-center gap-2">
+      {rzp ? (
+        rzp.mode === 'live' ? <Badge label="Live keys" tone="bg-[#e1e6cc] text-[#46542a]" /> : <Badge label="Test keys: no real money moves" tone="bg-ochre-soft text-[#7a5212]" />
+      ) : (
+        <Badge label="Keys not added yet" tone="bg-ink/8 text-muted" />
+      )}
+      {rzp && !rzp.webhook && <span className="text-xs text-muted">Webhook not set up yet</span>}
+    </span>
+  )
   const option = (value: SettingsData['payment_method'], title: string, text: string, extra?: ReactNode, disabled = false) => (
     <label
       className={`flex gap-3 rounded-xl p-4 ring-1 transition-colors ${disabled ? 'cursor-not-allowed opacity-60 ring-ink/10' : 'cursor-pointer'} ${
@@ -32,24 +42,27 @@ function PaymentMethod({ form, set }: { form: SettingsData; set: <K extends keyo
   return (
     <fieldset>
       <legend className="mb-3 text-sm font-semibold text-ink">How people pay</legend>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-3 lg:grid-cols-3">
         {option(
           'razorpay',
           'Online with Razorpay',
           'UPI, cards, net banking and wallets. Places are confirmed automatically the moment people pay, and you can refund from each participant’s page.',
-          <span className="mt-2 flex flex-wrap items-center gap-2">
-            {rzp ? (
-              rzp.mode === 'live' ? <Badge label="Live keys" tone="bg-[#e1e6cc] text-[#46542a]" /> : <Badge label="Test keys: no real money moves" tone="bg-ochre-soft text-[#7a5212]" />
-            ) : (
-              <Badge label="Keys not added yet" tone="bg-ink/8 text-muted" />
-            )}
-            {rzp && !rzp.webhook && <span className="text-xs text-muted">Webhook not set up yet</span>}
-          </span>,
+          keys,
           !rzp,
         )}
-        {option('upi', 'UPI QR', 'People scan your QR, pay, and send the payment reference. You match each payment in your UPI account and confirm it here.')}
+        {option(
+          'both',
+          'Razorpay and your UPI QR',
+          'People pay online with Razorpay, or choose to pay to your own UPI ID and send the reference. You check only those UPI payments here.',
+          keys,
+          !rzp,
+        )}
+        {option('upi', 'UPI QR only', 'People scan your QR, pay, and send the payment reference. You match each payment in your UPI account and confirm it here.')}
       </div>
-      {form.payment_method === 'razorpay' && rzp?.mode === 'test' && (
+      {form.payment_method === 'both' && !form.upi_id.trim() && (
+        <p className="mt-3 rounded-lg bg-ochre-soft px-3 py-2 text-sm text-[#7a5212]">Add your UPI ID below to offer both ways to pay.</p>
+      )}
+      {form.payment_method !== 'upi' && rzp?.mode === 'test' && (
         <p className="mt-3 rounded-lg bg-ochre-soft px-3 py-2 text-sm text-[#7a5212]">
           With test keys, the website’s checkout is in test mode: nobody can pay real money. Switch to live keys before opening registration.
         </p>
@@ -78,7 +91,9 @@ export default function Settings({ email }: { email: string }) {
       <Card title="Payments">
         <PaymentMethod form={form} set={set} />
         <p className="mb-3 mt-6 text-sm font-semibold text-ink">
-          UPI QR {form.payment_method === 'razorpay' && <span className="font-normal text-muted">(kept as a backup: used only if you switch back)</span>}
+          UPI QR{' '}
+          {form.payment_method === 'razorpay' && <span className="font-normal text-muted">(kept as a backup: used only if you switch back)</span>}
+          {form.payment_method === 'both' && <span className="font-normal text-muted">(offered as the second choice, under the online payment)</span>}
         </p>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="UPI ID people pay to" hint="Shown with a QR code on each booking page. A business (merchant) UPI ID works most reliably for payments from links.">

@@ -44,7 +44,8 @@ export default function BookingPage({ token, fresh }: { token: string; fresh: bo
 
   const act = async (action: 'pay' | 'accept' | 'cancel', reference?: string) => set(await post<BookingView>('booking', { token, action, reference }))
   const r = data.registration
-  const online = data.payment.method === 'razorpay'
+  const method = data.payment.method
+  const online = method !== 'upi'
 
   return (
     <Page>
@@ -54,7 +55,12 @@ export default function BookingPage({ token, fresh }: { token: string; fresh: bo
           <Progress r={r} online={online} />
           <div className="mt-10 grid gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-start">
             <div className="space-y-6">
-              {r.status === 'held' && r.amount_inr > 0 && (online ? <PayOnline view={data} token={token} fresh={fresh} onPaid={set} /> : <Pay view={data} act={act} />)}
+              {r.status === 'held' && r.amount_inr > 0 && !online && <Pay view={data} act={act} />}
+              {r.status === 'held' && r.amount_inr > 0 && online && (
+                // with both ways to pay, nothing opens by itself: people choose
+                <PayOnline view={data} token={token} fresh={fresh && method === 'razorpay'} onPaid={set} />
+              )}
+              {r.status === 'held' && r.amount_inr > 0 && method === 'both' && <PayDirect view={data} act={act} />}
               {data.registration.status === 'held' && data.registration.amount_inr === 0 && <Accept view={data} act={act} />}
               {data.registration.status === 'confirmed' && <Calendar view={data} token={token} />}
               <Details r={data.registration} />
@@ -129,7 +135,7 @@ function statusText(r: Registration, online: boolean) {
 
 function Status({ view, fresh }: { view: BookingView; fresh: boolean }) {
   const r = view.registration
-  const s = statusCopy(r, view.payment.method === 'razorpay')
+  const s = statusCopy(r, view.payment.method !== 'upi')
   return (
     <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-6">
       <span aria-hidden="true" className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl ${s.badge}`}>
@@ -161,7 +167,7 @@ function useCountdown(until: string | null) {
   return `${m} min left`
 }
 
-function Pay({ view, act }: { view: BookingView; act: (a: 'pay', ref: string) => Promise<void> }) {
+function Pay({ view, act, other = false }: { view: BookingView; act: (a: 'pay', ref: string) => Promise<void>; other?: boolean }) {
   const r = view.registration
   const code = paymentCode(r.token)
   // spaces as %20 and a plain @: what UPI apps expect (some show "+" literally)
@@ -203,7 +209,7 @@ function Pay({ view, act }: { view: BookingView; act: (a: 'pay', ref: string) =>
   return (
     <div className="overflow-hidden rounded-2xl bg-white/70 ring-1 ring-ink/8">
       <div className="flex items-center justify-between gap-4 bg-moss px-5 py-4 text-paper sm:px-7">
-        <p className="font-display text-xl">1. Pay {rupees(r.amount_inr)} by UPI</p>
+        <p className="font-display text-xl">1. Pay {rupees(r.amount_inr)} {other ? 'to our UPI ID' : 'by UPI'}</p>
         <p className="shrink-0 rounded-full bg-paper/12 px-3 py-1 text-xs font-semibold">{left}</p>
       </div>
       <div className="grid gap-6 p-5 sm:grid-cols-[13rem_1fr] sm:p-7">
@@ -298,7 +304,27 @@ function Pay({ view, act }: { view: BookingView; act: (a: 'pay', ref: string) =>
   )
 }
 
-// Online payment: Razorpay's checkout opens over the page. Right after registering it opens by itself, once.
+// With both ways to pay: our own UPI QR, folded away under the online payment, for people who prefer it.
+function PayDirect({ view, act }: { view: BookingView; act: (a: 'pay', ref: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  if (open) return <Pay view={view} act={act} other />
+  return (
+    <div className="flex flex-col gap-4 rounded-2xl bg-white/50 p-5 ring-1 ring-ink/8 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+      <div>
+        <p className="font-semibold text-ink">Prefer to pay to our UPI ID directly?</p>
+        <p className="mt-1 text-sm leading-relaxed text-muted">
+          Scan our QR, then send us the payment reference. We confirm these payments by hand, usually within a day.
+        </p>
+      </div>
+      <button type="button" onClick={() => setOpen(true)} className={`${SECONDARY} h-11 shrink-0 px-5`}>
+        Show our UPI QR
+      </button>
+    </div>
+  )
+}
+
+// Online payment: Razorpay's checkout opens over the page. When it is the only way to pay, it opens by itself right after
+// registering, once.
 function PayOnline({ view, token, fresh, onPaid }: { view: BookingView; token: string; fresh: boolean; onPaid: (v: BookingView) => void }) {
   const r = view.registration
   const left = useCountdown(r.hold_until)
