@@ -60,6 +60,9 @@ export const feeLabel = (w: { fee_inr: number; fee_tba: boolean }) =>
 /** The short code a booking is known by: the UPI payment note, the Razorpay receipt. */
 export const paymentCode = (token: string) => `HH-${token.slice(0, 6).toUpperCase()}`
 
+/** The registration number people see and quote, e.g. HH-1001. (paymentCode is the older note for UPI payments.) */
+export const registrationNo = (r: { reg_no?: number | null }) => (r.reg_no ? `HH-${r.reg_no}` : '')
+
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name
 
 export function escapeHtml(s: string): string {

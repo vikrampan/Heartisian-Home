@@ -80,8 +80,8 @@ function Terms() {
       <ul>
         <li>Fees are in Indian rupees (₹) and are the full amount payable, including any applicable taxes.</li>
         <li>
-          Online payments are processed securely by Razorpay. We never see or store your card, bank or UPI PIN details. If you pay to our
-          UPI ID directly, your place is confirmed once we have matched your payment.
+          You pay online, by UPI or by debit or credit card. Payments are processed securely by Razorpay; we never see or store your card,
+          bank or UPI PIN details. Your place is confirmed as soon as your payment succeeds.
         </li>
         <li>Refunds follow our <Policy slug="refund-policy">refund and cancellation policy</Policy>.</li>
       </ul>
@@ -151,7 +151,7 @@ function Refunds() {
       <h2>How refunds are paid</h2>
       <ul>
         <li>Once a refund is approved, we initiate it within 7 days.</li>
-        <li>Online payments are refunded to the same card, bank account or UPI ID you paid with. Payments made directly to our UPI ID are refunded to the UPI ID they came from.</li>
+        <li>Refunds are paid through Razorpay to the same card, bank account or UPI ID you paid with.</li>
         <li>After we initiate a refund, your bank may take another 5 to 7 working days to show it in your account.</li>
         <li>If you were charged twice for the same booking, we refund the extra payment in full.</li>
       </ul>
@@ -217,13 +217,16 @@ function Delivery() {
       <p>We do not sell or ship physical products. What you book with us is a place on an in-person workshop.</p>
       <ul>
         <li>Workshops take place at the venue and on the dates shown on each workshop page, usually {BUSINESS.venue}.</li>
+        <li>Your place is confirmed as soon as your payment succeeds, and the confirmation arrives by email within a few minutes.</li>
         <li>
-          When you pay online, your place is confirmed straight away and the confirmation arrives by email. When you pay to our UPI ID
-          directly, we confirm your place by email once we have matched your payment, usually within one working day.
+          The confirmation includes your registration number, your booking link and a calendar invite. We send the practical details
+          again two days before the workshop.
         </li>
-        <li>The confirmation includes your booking link and a calendar invite. We send the practical details again two days before the workshop.</li>
       </ul>
-      <p>If you have paid and have not heard from us within 24 hours, write to <Mail to={BUSINESS.paymentsEmail} />.</p>
+      <p>
+        If you have paid and have not heard from us within 24 hours, write to <Mail to={BUSINESS.paymentsEmail} /> with your registration
+        number or the Razorpay payment ID from your receipt.
+      </p>
     </>
   )
 }

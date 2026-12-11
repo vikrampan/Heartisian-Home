@@ -1,4 +1,4 @@
-// Razorpay's checkout window (UPI, cards, net banking, wallets), loaded only when someone is about to pay.
+// Razorpay's checkout window, showing UPI and cards only, loaded only when someone is about to pay.
 // The order comes from our server; what checkout returns goes back to our server, which checks it with Razorpay.
 
 export interface Order {
@@ -56,6 +56,15 @@ export async function openCheckout(order: Order, on: { paid(response: Paid): voi
     theme: { color: '#9f5738' },
     handler: on.paid,
     modal: { ondismiss: on.closed, confirm_close: true },
+    // UPI and cards only: Razorpay's own layout (on a computer it shows the UPI QR straight away), with every other way to
+    // pay hidden
+    config: {
+      display: {
+        hide: ['netbanking', 'wallet', 'emi', 'cardless_emi', 'paylater', 'app'].map((method) => ({ method })),
+        sequence: ['upi', 'card'],
+        preferences: { show_default_blocks: true },
+      },
+    },
   })
   checkout.on('payment.failed', (response) => on.failed(response.error?.description || 'The payment did not go through. You have not been charged.'))
   checkout.open()

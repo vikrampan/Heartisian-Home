@@ -3,7 +3,7 @@ import type { PaymentMethod, Registration as ServerRegistration, Workshop as Ser
 
 // Shared by the workshop pages and the admin: the data shapes, calls to /api, and a very small router.
 // The formatting and calendar helpers are the same files the server uses for emails.
-export { dateRange, clock, timings, moment, rupees, feeLabel, firstName, BACKGROUNDS, EXPERIENCE } from '../../api/_lib/format.js'
+export { dateRange, clock, timings, moment, rupees, feeLabel, firstName, registrationNo, BACKGROUNDS, EXPERIENCE } from '../../api/_lib/format.js'
 export { place } from '../../api/_lib/calendar.js'
 export type { Trainer, Day, Session, Status, Settings, PaymentMethod } from '../../api/_lib/types.js'
 

@@ -65,6 +65,8 @@ export type Status = 'held' | 'verifying' | 'confirmed' | 'waitlisted' | 'intere
 
 export interface Registration {
   id: string
+  /** the number people quote: shown as HH-1001 (registrationNo) */
+  reg_no: number
   token: string
   status: Status
   name: string

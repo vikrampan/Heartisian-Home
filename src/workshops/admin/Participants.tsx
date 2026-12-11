@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { paymentCode } from '../helpers'
-import { BACKGROUNDS, EXPERIENCE, dateRange, feeLabel, moment, rupees, useLoad, type ApiError, type Registration } from '../lib'
+import { BACKGROUNDS, EXPERIENCE, dateRange, feeLabel, moment, registrationNo, rupees, useLoad, type ApiError, type Registration } from '../lib'
 import { Spinner } from '../ui'
 import { Badge, Busy, Card, Drawer, FillBar, Link, Note, TextArea } from './kit'
 import { type AdminWorkshop, ago, BTN_DANGER, BTN_DARK, BTN_PLAIN, BTN_PRIMARY, REG_STATUS, regLabel } from './util'
@@ -37,7 +37,7 @@ export default function Participants({ workshopId }: { workshopId: string }) {
     const q = query.trim().toLowerCase()
     return (data?.registrations ?? [])
       .filter((r) => matches(r, filter))
-      .filter((r) => !q || [r.name, r.email, r.phone, r.city, r.payment_reference ?? '', paymentCode(r.token)].some((v) => v.toLowerCase().includes(q)))
+      .filter((r) => !q || [r.name, r.email, r.phone, r.city, r.payment_reference ?? '', r.rzp_payment_id ?? '', registrationNo(r), paymentCode(r.token)].some((v) => v.toLowerCase().includes(q)))
   }, [data, filter, query])
 
   if (loading) return <Busy />
@@ -55,8 +55,14 @@ export default function Participants({ workshopId }: { workshopId: string }) {
               {dateRange(w.starts_on, w.ends_on)} · {feeLabel(w)} · {w.checked_in} checked in
             </p>
           </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => downloadCsv(w, data.registrations)} className={BTN_DARK}>Download CSV</button>
+          <div className="flex flex-wrap gap-2">
+            <DownloadPdf
+              w={w}
+              rows={rows}
+              all={data.registrations}
+              shown={`${FILTERS.find(([k]) => k === filter)?.[1] ?? 'Everyone'}${query.trim() ? `, matching "${query.trim()}"` : ''}`}
+            />
+            <button type="button" onClick={() => downloadCsv(w, data.registrations)} className={BTN_PLAIN}>Download CSV</button>
             <Link href={`/admin/workshops/${w.id}`} className={BTN_PLAIN}>Edit workshop</Link>
           </div>
         </div>
@@ -86,7 +92,7 @@ export default function Participants({ workshopId }: { workshopId: string }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name, email, phone, reference"
+            placeholder="Search name, phone or HH- number"
             aria-label="Search participants"
             className="h-10 w-full rounded-lg border border-ink/15 bg-white px-3 text-[0.9375rem] outline-none focus:border-terracotta focus:ring-2 focus:ring-terracotta/20 lg:w-72"
           />
@@ -108,7 +114,7 @@ export default function Participants({ workshopId }: { workshopId: string }) {
                     </span>
                     <span className="block truncate text-xs text-muted">{r.email}</span>
                     <span className="mt-1 block text-xs text-muted">
-                      {r.phone} · {r.city} · {ago(r.created_at)}
+                      {registrationNo(r)} · {r.phone} · {r.city} · {ago(r.created_at)}
                     </span>
                   </span>
                   <Badge label={r.status === 'waitlisted' ? `Waitlist #${r.waitlist_position}` : regLabel(r)} tone={REG_STATUS[r.status][1]} />
@@ -120,6 +126,7 @@ export default function Participants({ workshopId }: { workshopId: string }) {
             <table className="w-full min-w-[46rem] text-left text-sm">
               <thead className="border-b border-ink/10 text-xs uppercase tracking-[0.08em] text-muted">
                 <tr>
+                  <th className="py-2 pr-3 font-semibold">No.</th>
                   <th className="py-2 pr-3 font-semibold">Name</th>
                   <th className="py-2 pr-3 font-semibold">Phone</th>
                   <th className="py-2 pr-3 font-semibold">From</th>
@@ -131,6 +138,7 @@ export default function Participants({ workshopId }: { workshopId: string }) {
               <tbody className="divide-y divide-ink/6">
                 {rows.map((r) => (
                   <tr key={r.id} className="cursor-pointer hover:bg-paper/70" onClick={() => setOpenId(r.id)}>
+                    <td className="py-2.5 pr-3 whitespace-nowrap text-xs font-semibold text-muted">{registrationNo(r)}</td>
                     <td className="py-2.5 pr-3">
                       <button type="button" onClick={() => setOpenId(r.id)} className="text-left font-semibold text-ink hover:underline">
                         {r.name}
@@ -243,7 +251,9 @@ function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seats
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <Badge label={r.status === 'waitlisted' ? `Waitlist #${r.waitlist_position}` : regLabel(r)} tone={REG_STATUS[r.status][1]} />
               {r.checked_in_at && <Badge label="Checked in" tone="bg-[#e1e6cc] text-[#46542a]" />}
-              <span className="text-xs text-muted">Registered {moment(r.created_at)}</span>
+              <span className="text-xs text-muted">
+                {registrationNo(r) && <strong className="font-semibold text-ink">{registrationNo(r)}</strong>} · Registered {moment(r.created_at)}
+              </span>
             </div>
           </>
         ) : (
@@ -262,7 +272,11 @@ function Detail({ id, seatsLeft, ready, onClose, onChange }: { id: string; seats
                 They paid with reference <strong className="text-ink">{r.payment_reference}</strong> (note {paymentCode(r.token)}). Check it in your UPI account.
               </p>
             )}
-            {r.status === 'held' && paid && <p className="mt-1 text-sm text-muted">Place held until {moment(r.hold_until)}. Payment note to look for: {paymentCode(r.token)}.</p>}
+            {r.status === 'held' && paid && (
+              <p className="mt-1 text-sm text-muted">
+                Place held until {moment(r.hold_until)}, waiting for their payment. An online payment confirms it by itself.
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
               {r.status === 'verifying' && button('Confirm payment', 'confirm', BTN_PRIMARY)}
               {r.status === 'verifying' && (
@@ -459,14 +473,14 @@ function Row({ k, v }: { k: string; v: ReactNode }) {
 
 function downloadCsv(w: AdminWorkshop, regs: Registration[]) {
   const head = [
-    'Name', 'Email', 'Phone', 'City', 'Status', 'Waitlist position', 'Background', 'Experience', 'Organisation',
+    'Registration no.', 'Name', 'Email', 'Phone', 'City', 'Status', 'Waitlist position', 'Background', 'Experience', 'Organisation',
     'Why join', 'Heard about us', 'Needs a stay', 'Food needs', 'Emergency contact', 'Emergency phone',
-    'Photo consent', 'Fee (INR)', 'Payment reference', 'Payment note', 'Registered', 'Confirmed', 'Checked in', 'Team note',
+    'Photo consent', 'Fee (INR)', 'Paid (INR)', 'Refunded (INR)', 'Razorpay payment', 'UPI reference', 'UPI note', 'Registered', 'Confirmed', 'Checked in', 'Team note',
   ]
   const rows = regs.map((r) => [
-    r.name, r.email, r.phone, r.city, regLabel(r), r.waitlist_position ?? '', background(r), EXPERIENCE[r.experience] ?? r.experience,
+    registrationNo(r), r.name, r.email, r.phone, r.city, regLabel(r), r.waitlist_position ?? '', background(r), EXPERIENCE[r.experience] ?? r.experience,
     r.organisation, r.motivation, r.heard_from, r.needs_stay ? 'Yes' : 'No', r.food_needs, r.emergency_name, r.emergency_phone,
-    r.photo_consent ? 'Yes' : 'No', r.amount_inr, r.payment_reference ?? '', r.amount_inr ? paymentCode(r.token) : '',
+    r.photo_consent ? 'Yes' : 'No', r.amount_inr, r.paid_inr || '', r.refunded_inr || '', r.rzp_payment_id ?? '', r.payment_reference ?? '', r.payment_reference ? paymentCode(r.token) : '',
     moment(r.created_at), moment(r.confirmed_at), moment(r.checked_in_at), r.admin_note ?? '',
   ])
   // quoted values; a leading =, +, - or @ is escaped so spreadsheet apps don't run it as a formula
@@ -480,6 +494,38 @@ function downloadCsv(w: AdminWorkshop, regs: Registration[]) {
   a.download = `${w.slug}-participants.csv`
   a.click()
   URL.revokeObjectURL(a.href)
+}
+
+// The list as a PDF: the people on the tab being looked at (and the search), with where each registration stands.
+function DownloadPdf({ w, rows, all, shown }: { w: AdminWorkshop; rows: Registration[]; all: Registration[]; shown: string }) {
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  return (
+    <span className="flex flex-col items-end">
+      <button
+        type="button"
+        disabled={busy || rows.length === 0}
+        title={rows.length ? `${rows.length} ${rows.length === 1 ? 'person' : 'people'}: ${shown}` : 'Nobody to list'}
+        onClick={async () => {
+          setBusy(true)
+          setProblem('')
+          try {
+            const { participantsPdf } = await import('./pdf')
+            participantsPdf(w, rows, all, shown)
+          } catch (e) {
+            console.error(e)
+            setProblem('The PDF could not be made. Please reload the page and try again.')
+          } finally {
+            setBusy(false)
+          }
+        }}
+        className={BTN_DARK}
+      >
+        {busy && <Spinner className="h-4 w-4" />} Download PDF{rows.length !== all.length ? ` (${rows.length})` : ''}
+      </button>
+      {problem && <span role="alert" className="mt-1 text-xs text-[#a13a28]">{problem}</span>}
+    </span>
+  )
 }
 
 // Once the dates and fee are set: offer the free places to everyone interested or waiting, oldest first.

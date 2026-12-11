@@ -44,7 +44,7 @@ export function callToAction(w: Workshop) {
   }
 }
 
-/** The short code people add to their UPI payment, so the team can match it: "HH-096553" (also the Razorpay receipt) */
+/** The short code people added to direct UPI payments, so the team could match them: "HH-096553" */
 export { paymentCode } from '../../api/_lib/format.js'
 
 
@@ -88,7 +88,7 @@ export function bookingSteps(w: Workshop): { title: string; text: string }[] {
   if (w.pay_online) {
     return [
       { title: 'Register', text: 'A two-minute form about you.' },
-      { title: 'Pay securely online', text: 'UPI, card or net banking, through Razorpay.' },
+      { title: 'Pay securely online', text: 'By UPI or card, through Razorpay.' },
       { title: "You're confirmed", text: 'Straight away, with your confirmation and calendar invite by email.' },
     ]
   }

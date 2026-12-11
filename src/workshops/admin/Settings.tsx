@@ -5,7 +5,8 @@ import { Badge, Busy, Card, Field, Input, Note } from './kit'
 import { BTN_PLAIN, BTN_PRIMARY } from './util'
 import { admin, uploadPhoto } from './session'
 
-// How people pay: Razorpay (confirmed automatically), the UPI QR (the team checks each payment), or both.
+// How people pay: Razorpay (UPI and cards, confirmed automatically). Your own UPI QR stays as a backup, for a day when
+// Razorpay cannot be used: then the team checks each payment by hand.
 function PaymentMethod({ form, set }: { form: SettingsData; set: <K extends keyof SettingsData>(k: K, v: SettingsData[K]) => void }) {
   const rzp = form.razorpay
   const keys = (
@@ -42,26 +43,20 @@ function PaymentMethod({ form, set }: { form: SettingsData; set: <K extends keyo
   return (
     <fieldset>
       <legend className="mb-3 text-sm font-semibold text-ink">How people pay</legend>
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2">
         {option(
           'razorpay',
           'Online with Razorpay',
-          'UPI, cards, net banking and wallets. Places are confirmed automatically the moment people pay, and you can refund from each participant’s page.',
+          'UPI and cards. Places are confirmed automatically the moment people pay, and you can refund from each participant’s page.',
           keys,
           !rzp,
         )}
         {option(
-          'both',
-          'Razorpay and your UPI QR',
-          'People pay online with Razorpay, or choose to pay to your own UPI ID and send the reference. You check only those UPI payments here.',
-          keys,
-          !rzp,
+          'upi',
+          'Backup: your UPI QR',
+          'Only for a day when Razorpay cannot be used. People scan your QR and send the payment reference; you match each payment and confirm it here.',
         )}
-        {option('upi', 'UPI QR only', 'People scan your QR, pay, and send the payment reference. You match each payment in your UPI account and confirm it here.')}
       </div>
-      {form.payment_method === 'both' && !form.upi_id.trim() && (
-        <p className="mt-3 rounded-lg bg-ochre-soft px-3 py-2 text-sm text-[#7a5212]">Add your UPI ID below to offer both ways to pay.</p>
-      )}
       {form.payment_method !== 'upi' && rzp?.mode === 'test' && (
         <p className="mt-3 rounded-lg bg-ochre-soft px-3 py-2 text-sm text-[#7a5212]">
           With test keys, the website’s checkout is in test mode: nobody can pay real money. Switch to live keys before opening registration.
@@ -90,12 +85,17 @@ export default function Settings({ email }: { email: string }) {
       <h1 className="font-display text-[2rem] leading-tight text-ink">Settings</h1>
       <Card title="Payments">
         <PaymentMethod form={form} set={set} />
-        <p className="mb-3 mt-6 text-sm font-semibold text-ink">
-          UPI QR{' '}
-          {form.payment_method === 'razorpay' && <span className="font-normal text-muted">(kept as a backup: used only if you switch back)</span>}
-          {form.payment_method === 'both' && <span className="font-normal text-muted">(offered as the second choice, under the online payment)</span>}
-        </p>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="mt-6 max-w-sm">
+          <Field label="Hold an unpaid place for (hours)" hint="Default for every paid workshop; each workshop can change it.">
+            <Input type="number" min={1} max={336} value={form.default_hold_hours} onChange={(e) => set('default_hold_hours', Number(e.target.value))} />
+          </Field>
+        </div>
+        <details open={form.payment_method === 'upi'} className="group mt-6 rounded-xl ring-1 ring-ink/10">
+          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-ink">
+            Backup UPI QR details{' '}
+            <span className="font-normal text-muted">{form.payment_method === 'upi' ? '(in use now)' : '(not shown to anyone while Razorpay is on)'}</span>
+          </summary>
+        <div className="grid gap-4 border-t border-ink/8 p-4 md:grid-cols-2">
           <Field label="UPI ID people pay to" hint="Shown with a QR code on each booking page. A business (merchant) UPI ID works most reliably for payments from links.">
             <Input value={form.upi_id} onChange={(e) => set('upi_id', e.target.value)} placeholder="name@bank" />
           </Field>
@@ -133,10 +133,8 @@ export default function Settings({ email }: { email: string }) {
             </div>
             <p className="mt-1 text-xs leading-snug text-muted">Shown on booking pages. It must pay the UPI ID above. Save settings after uploading.</p>
           </div>
-          <Field label="Hold an unpaid place for (hours)" hint="Default for every paid workshop; each workshop can change it.">
-            <Input type="number" min={1} max={336} value={form.default_hold_hours} onChange={(e) => set('default_hold_hours', Number(e.target.value))} />
-          </Field>
         </div>
+        </details>
       </Card>
       <Card title="Emails">
         <div className="grid gap-4 md:grid-cols-2">

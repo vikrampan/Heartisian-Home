@@ -37,6 +37,8 @@ export interface Razorpay {
   webhook: boolean
   createOrder(o: { amount: number; receipt: string; notes: Record<string, string> }): Promise<RazorpayOrder>
   payment(id: string): Promise<RazorpayPayment>
+  /** the payments made against an order, newest first */
+  orderPayments(orderId: string): Promise<RazorpayPayment[]>
   capture(id: string, amount: number): Promise<RazorpayPayment>
   refund(paymentId: string, amount: number, notes: Record<string, string>): Promise<RazorpayRefund>
   /** the signature checkout returns after a payment: HMAC-SHA256 of "order_id|payment_id" with the key secret */
@@ -87,6 +89,7 @@ export function razorpayFromEnv(env: Record<string, string | undefined> = proces
     webhook: !!webhookSecret,
     createOrder: ({ amount, receipt, notes }) => call('POST', '/orders', { amount, currency: 'INR', receipt, notes }),
     payment: (id) => call('GET', `/payments/${encodeURIComponent(id)}`),
+    orderPayments: async (orderId) => (await call<{ items: RazorpayPayment[] }>('GET', `/orders/${encodeURIComponent(orderId)}/payments`)).items ?? [],
     capture: (id, amount) => call('POST', `/payments/${encodeURIComponent(id)}/capture`, { amount, currency: 'INR' }),
     refund: (paymentId, amount, notes) => call('POST', `/payments/${encodeURIComponent(paymentId)}/refund`, { amount, speed: 'normal', notes }),
     checkoutSignatureOk: (orderId, paymentId, signature) => same(hmac(secret, `${orderId}|${paymentId}`), signature),

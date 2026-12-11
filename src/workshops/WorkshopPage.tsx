@@ -198,7 +198,7 @@ function reassurance(w: Workshop): string[] {
   if (w.interest_only) return ['Nothing to pay now', 'First to hear when details are fixed', 'Places offered in order of registration']
   const included = w.provided.length ? ['Tools, materials and safety gear included'] : []
   if (!w.fee_inr) return ['Confirmed instantly', ...included, 'Help arranging a stay at Kanha']
-  if (w.pay_online) return ['Pay securely: UPI, cards, net banking', 'Confirmed the moment you pay', ...included, 'Help arranging a stay at Kanha']
+  if (w.pay_online) return ['Pay securely by UPI or card', 'Confirmed the moment you pay', ...included, 'Help arranging a stay at Kanha']
   return [`Reserve now, pay within ${w.hold_hours_effective} hours`, 'Pay by UPI from any app', ...included, 'Help arranging a stay at Kanha']
 }
 
@@ -542,7 +542,7 @@ function Faq({ w }: { w: Workshop }) {
   const pay: [string, string] = w.interest_only
     ? ['Why register interest now?', 'You hear first when the dates and fee are fixed, and you are invited to book before anyone else. There is nothing to pay until then.']
     : w.fee_inr && w.pay_online
-      ? ['How do I pay?', `Online, right after the registration form: by UPI, debit or credit card, net banking or wallet, through Razorpay's secure checkout. Your place is confirmed the moment you pay (${rupees(w.fee_inr)}), and the confirmation arrives by email.`]
+      ? ['How do I pay?', `Online, right after the registration form: by UPI or by debit or credit card, through Razorpay's secure checkout. Your place is confirmed the moment you pay (${rupees(w.fee_inr)}), and the confirmation arrives by email.`]
     : w.fee_inr
       ? ['How do I pay?', `By UPI, from any app. After you reserve, your booking page shows the QR code and the amount (${rupees(w.fee_inr)}). Pay within ${w.hold_hours_effective} hours and enter the payment reference; we confirm your place by email.`]
       : ['Is it really free?', 'Yes. Register and your place is confirmed straight away, with a calendar invite.']

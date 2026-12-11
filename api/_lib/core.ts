@@ -1,7 +1,7 @@
 import { googleCalendarUrl, ics } from './calendar.js'
 import { coverStill, previewImage } from './covers.js'
 import { participantEmail, teamEmail, type ParticipantTemplate, type TeamTemplate } from './emails.js'
-import { dateRange, escapeHtml, feeLabel, paymentCode } from './format.js'
+import { dateRange, escapeHtml, feeLabel, registrationNo } from './format.js'
 import { note, RazorpayError, type Razorpay, type RazorpayPayment } from './razorpay.js'
 import type { Registration, Settings, Workshop } from './types.js'
 import { checkRegistration, str, type RegistrationForm } from './validate.js'
@@ -164,6 +164,13 @@ async function mailExpired(deps: Deps, site: string, s: Settings, expired: Regis
   for (const reg of expired ?? []) await mail(deps, site, s, reg, 'hold_expired')
 }
 
+// The "please pay" email that waited while someone paid online, and the team's alert with it (once, if still unpaid).
+async function sendHeldMail(deps: Deps, site: string, s: Settings, taken: { registration: Registration | null }) {
+  if (!taken.registration) return
+  await mail(deps, site, s, taken.registration, 'held')
+  await alertTeam(deps, site, s, taken.registration, 'team_registration')
+}
+
 const EMAIL_FOR_STATUS: Record<Registration['status'], (r: Registration) => ParticipantTemplate> = {
   confirmed: () => 'confirmed',
   held: () => 'held',
@@ -280,9 +287,29 @@ async function register(req: Request, deps: Deps) {
     await mail(deps, site, s, reg, 'booking_link')
     return json({ duplicate: true, email: reg.email })
   }
+  // Paying online straight away: the "please pay" email (and the team's alert) wait until they leave the payment
+  // unfinished (pay_later below, or the daily job), so people who pay get one email: their confirmation.
+  if (reg.status === 'held' && reg.amount_inr > 0 && s.payment_method !== 'upi') {
+    await deps.rpc('held_mail_defer', { id: reg.id })
+    await sendDueHeldMails(deps, site, s)
+    return json({ token: reg.token, status: reg.status, pay_now: true }, 201)
+  }
   await mail(deps, site, s, reg, EMAIL_FOR_STATUS[reg.status](reg))
   await alertTeam(deps, site, s, reg, 'team_registration')
+  await sendDueHeldMails(deps, site, s)
   return json({ token: reg.token, status: reg.status }, 201)
+}
+
+/** "Please pay" emails for people who left the payment unfinished over 15 minutes ago without coming back (closed the
+ * tab, stayed in their UPI app). Sent by the daily job, and sooner whenever someone else registers. */
+async function sendDueHeldMails(deps: Deps, site: string, s: Settings) {
+  try {
+    const due = await deps.rpc<{ registrations: Registration[] }>('held_mail_due', {})
+    for (const registration of due.registrations) await sendHeldMail(deps, site, s, { registration })
+    return due.registrations.length
+  } catch {
+    return 0 // never in the way of the registration itself; the daily job tries again
+  }
 }
 
 // ---- public: the private booking page -----------------------------------------------------------------------
@@ -295,8 +322,22 @@ interface BookingView {
 }
 
 async function bookingView(deps: Deps, req: Request, token: string) {
-  const view = await deps.rpc<BookingView>('booking', { token })
+  let view = await deps.rpc<BookingView>('booking', { token })
   const site = deps.siteUrl(req)
+  // Still waiting, but they opened Razorpay's checkout: if a payment went through that we have not heard about yet
+  // (the page lost its connection, the webhook is late), settle it now, so nobody is asked to pay twice.
+  const waiting = view.registration
+  if (waiting.status === 'held' && waiting.rzp_order_id && deps.razorpay) {
+    try {
+      const done = (await deps.razorpay.orderPayments(waiting.rzp_order_id)).find((p) => p.status === 'captured' || p.status === 'authorized')
+      if (done) {
+        await settlePayment(deps, site, done, waiting.id)
+        view = await deps.rpc<BookingView>('booking', { token })
+      }
+    } catch {
+      // Razorpay unreachable: show the booking as it is; the webhook settles the payment when it arrives
+    }
+  }
   if (view.expired.length) await mailExpired(deps, site, await settings(deps), view.expired)
   const { expired: _expired, ...rest } = view
   const r = view.registration
@@ -335,6 +376,10 @@ async function booking(req: Request, deps: Deps) {
   type Result = { registration: Registration; expired: Registration[]; freed_place?: boolean; waitlist?: number }
   let result: Result
   if (action === 'pay_online') return json(await startOnlinePayment(deps, site, s, token))
+  if (action === 'pay_later') {
+    await sendHeldMail(deps, site, s, await deps.rpc<{ registration: Registration | null }>('held_mail_take', { token }))
+    return json(await bookingView(deps, req, token))
+  }
   if (action === 'paid_online') {
     await onlinePaymentReturned(deps, site, token, input)
     return json(await bookingView(deps, req, token))
@@ -381,8 +426,8 @@ async function startOnlinePayment(deps: Deps, site: string, s: Settings, token: 
   const reg = first.registration
   const order = await rzp.createOrder({
     amount: reg.amount_inr * 100,
-    receipt: paymentCode(reg.token),
-    notes: { app: APP, site: new URL(site).host, registration_id: reg.id, workshop: reg.workshop.title.slice(0, 250), email: reg.email },
+    receipt: registrationNo(reg),
+    notes: { app: APP, site: new URL(site).host, registration_id: reg.id, registration_no: registrationNo(reg), workshop: reg.workshop.title.slice(0, 200), email: reg.email },
   })
   await deps.rpc('payment_start', { token, order_id: order.id })
   return {
@@ -391,7 +436,7 @@ async function startOnlinePayment(deps: Deps, site: string, s: Settings, token: 
     amount: order.amount,
     currency: order.currency,
     name: 'Heartisan Home',
-    description: reg.workshop.title.slice(0, 250),
+    description: `${registrationNo(reg)} · ${reg.workshop.title}`.slice(0, 250),
     image: `${site}/favicon-192.png`,
     prefill: { name: reg.name, email: reg.email, contact: reg.phone.replace(/[^\d+]/g, '') },
     notes: { app: APP, registration_id: reg.id },
@@ -620,7 +665,8 @@ async function cron(req: Request, deps: Deps) {
   await mailExpired(deps, site, s, result.expired)
   for (const reg of result.reminders) await mail(deps, site, s, reg, 'reminder')
   if (result.reminders.length) await deps.rpc('mark_reminded', { ids: result.reminders.map((r) => r.id) })
-  return json({ expired: result.expired.length, reminded: result.reminders.length })
+  const held = await sendDueHeldMails(deps, site, s)
+  return json({ expired: result.expired.length, reminded: result.reminders.length, held_mails: held })
 }
 
 // ---- entry --------------------------------------------------------------------------------------------------

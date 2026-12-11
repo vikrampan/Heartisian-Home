@@ -5,3 +5,64 @@
 /* screens tall enough for the booking card and the share box together in the sidebar */
 @custom-variant tall (@media (min-height: 760px));
 @custom-variant short (@media (max-height: 759.98px));
+
+/* ---- registration and confirmation motion (all of it off for people who ask for less motion) ---- */
+
+/* each step of the form slides in from the side it comes from */
+@keyframes reg-in-next {
+  from { opacity: 0; transform: translateX(2rem); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes reg-in-back {
+  from { opacity: 0; transform: translateX(-2rem); }
+  to { opacity: 1; transform: none; }
+}
+.reg-in-next { animation: reg-in-next 0.42s var(--ease-soft) both; }
+.reg-in-back { animation: reg-in-back 0.42s var(--ease-soft) both; }
+
+/* a field that still needs attention gives a small shake */
+@keyframes reg-shake {
+  0%, 100% { transform: none; }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+.reg-shake { animation: reg-shake 0.4s ease-in-out; }
+
+/* small things arriving: a tick, a suggestion */
+@keyframes reg-pop {
+  0% { opacity: 0; transform: scale(0.6); }
+  60% { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 1; transform: none; }
+}
+.reg-pop { animation: reg-pop 0.38s var(--ease-soft) both; }
+
+@keyframes reg-rise {
+  from { opacity: 0; transform: translateY(0.75rem); }
+  to { opacity: 1; transform: none; }
+}
+.reg-rise { animation: reg-rise 0.5s var(--ease-soft) both; }
+
+/* the confirmed badge: the tick draws itself, then a ring spreads out */
+@keyframes reg-draw { to { stroke-dashoffset: 0; } }
+.reg-tick { stroke-dasharray: 30; stroke-dashoffset: 30; animation: reg-draw 0.5s 0.25s var(--ease-soft) forwards; }
+@keyframes reg-ring {
+  from { box-shadow: 0 0 0 0 rgb(77 90 46 / 0.4); }
+  to { box-shadow: 0 0 0 1.6rem rgb(77 90 46 / 0); }
+}
+.reg-ring { animation: reg-pop 0.45s var(--ease-soft) both, reg-ring 1.4s 0.35s ease-out 2; }
+
+/* a short burst of paper confetti in the site's earth colours */
+@keyframes reg-confetti {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(var(--dx), var(--dy), 0) rotate(var(--turn)); }
+}
+.reg-confetti { animation: reg-confetti var(--time) cubic-bezier(0.15, 0.6, 0.4, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reg-in-next, .reg-in-back, .reg-shake, .reg-pop, .reg-rise, .reg-ring { animation: none; }
+  .reg-tick { animation: none; stroke-dashoffset: 0; }
+  .reg-confetti { display: none; }
+}

@@ -1,5 +1,5 @@
 import { place } from './calendar.js'
-import { BACKGROUNDS, EXPERIENCE, dateRange, escapeHtml, feeLabel, firstName, moment, rupees, timings } from './format.js'
+import { BACKGROUNDS, EXPERIENCE, dateRange, escapeHtml, feeLabel, firstName, moment, registrationNo, rupees, timings } from './format.js'
 import type { Registration, Settings } from './types.js'
 
 // Every email the workshops send: to participants, and short alerts to the team.
@@ -58,9 +58,12 @@ const MUTED = '#5b5248'
 const bookingUrl = (c: EmailContext) => `${c.site}/booking/${c.reg.token}`
 const workshopUrl = (c: EmailContext) => `${c.site}/workshops/${c.reg.workshop.slug}`
 
+const regNoFact = (c: EmailContext): [string, string][] => (c.reg.reg_no ? [['Registration no.', registrationNo(c.reg)]] : [])
+
 function workshopFacts(c: EmailContext): [string, string][] {
   const w = c.reg.workshop
   return [
+    ...regNoFact(c),
     ['Workshop', w.title],
     ['Dates', dateRange(w.starts_on, w.ends_on)],
     ...(timings(w.daily_start, w.daily_end) ? [['Timings', timings(w.daily_start, w.daily_end)] as [string, string]] : []),
@@ -71,12 +74,13 @@ function workshopFacts(c: EmailContext): [string, string][] {
 
 /** Razorpay is offered (on its own, or with the UPI QR as a second choice). */
 const online = (c: EmailContext) => c.settings.payment_method !== 'upi'
-/** The UPI QR is offered (on its own, or next to Razorpay). */
-const upi = (c: EmailContext) => c.settings.payment_method !== 'razorpay'
+/** The backup UPI QR is in use instead of Razorpay. */
+const upi = (c: EmailContext) => c.settings.payment_method === 'upi'
 
 function paymentFacts(c: EmailContext): [string, string][] {
-  if (!upi(c)) return [['Amount', rupees(c.reg.amount_inr)], ['Pay by', moment(c.reg.hold_until)]]
+  if (!upi(c)) return [...regNoFact(c), ['Amount', rupees(c.reg.amount_inr)], ['Pay by', moment(c.reg.hold_until)]]
   return [
+    ...regNoFact(c),
     ['Amount', rupees(c.reg.amount_inr)],
     ['Pay to (UPI)', c.settings.upi_id],
     ['Name', c.settings.payee_name],
@@ -120,11 +124,8 @@ function participantParts(t: ParticipantTemplate, c: EmailContext): Parts {
         paragraphs: [
           hi,
           online(c)
-            ? `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} online from your booking page, by UPI, card or net banking. Your place is confirmed as soon as you pay.`
+            ? `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} online from your booking page, by UPI or card. Your place is confirmed as soon as you pay.`
             : `Thank you for registering for ${w.title}. To confirm your place, pay ${rupees(reg.amount_inr)} by UPI, then enter the payment reference (UTR) on your booking page.`,
-          ...(online(c) && upi(c)
-            ? ['If you prefer, you can instead pay to our UPI ID below and enter the payment reference (UTR) on your booking page. We confirm those payments by hand, usually within a day.']
-            : []),
         ],
         facts: paymentFacts(c),
         button: { label: 'Pay and confirm', url: bookingUrl(c) },
@@ -298,7 +299,7 @@ function teamParts(t: TeamTemplate, c: EmailContext): Parts {
   switch (t) {
     case 'team_registration':
       return {
-        subject: `New registration (${reg.status}): ${reg.name} · ${w.title}`,
+        subject: `New registration (${reg.status}): ${reg.name} · ${registrationNo(reg)} · ${w.title}`,
         eyebrow: 'New registration',
         heading: `${reg.name} registered`,
         paragraphs: [
@@ -323,7 +324,7 @@ function teamParts(t: TeamTemplate, c: EmailContext): Parts {
       }
     case 'team_paid':
       return {
-        subject: `Paid and confirmed: ${rupees(reg.paid_inr)} from ${reg.name}`,
+        subject: `Paid and confirmed: ${rupees(reg.paid_inr)} from ${reg.name} · ${registrationNo(reg)}`,
         eyebrow: 'Paid online',
         heading: `${reg.name} paid and is confirmed`,
         paragraphs: ['Paid through Razorpay, so the place was confirmed automatically. Nothing to check.'],
@@ -337,7 +338,7 @@ function teamParts(t: TeamTemplate, c: EmailContext): Parts {
       }
     case 'team_payment_issue':
       return {
-        subject: `Payment needs a look: ${reg.name} · ${w.title}`,
+        subject: `Payment needs a look: ${reg.name} · ${registrationNo(reg)} · ${w.title}`,
         eyebrow: 'Payment to look at',
         heading: 'A payment needs your attention',
         paragraphs: [c.note ?? ''],
@@ -346,7 +347,7 @@ function teamParts(t: TeamTemplate, c: EmailContext): Parts {
       }
     case 'team_cancelled':
       return {
-        subject: `Cancelled: ${reg.name} · ${w.title}`,
+        subject: `Cancelled: ${reg.name} · ${registrationNo(reg)} · ${w.title}`,
         eyebrow: 'Cancellation',
         heading: `${reg.name} cancelled`,
         paragraphs: [
