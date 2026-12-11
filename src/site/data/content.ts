@@ -7,7 +7,8 @@ export const NAV = [
   { label: 'The Journey', footerLabel: 'The Journey', href: '#journey' },
   // its own page, with registration
   { label: 'Workshops', footerLabel: 'Workshops', href: '/workshops' },
-  { label: 'Contact', footerLabel: 'Contact', href: '#footer' },
+  // its own page: email addresses and, once added, the address and phone number
+  { label: 'Contact', footerLabel: 'Contact', href: '/contact' },
 ] as const
 
 // Page sections in scroll order, each mapped to the nav item it highlights.

@@ -1,5 +1,7 @@
 import { Suspense, lazy } from 'react'
 import BookingPage from './BookingPage'
+import { POLICIES, type PolicySlug } from './business'
+import PolicyPage from './PolicyPage'
 import WorkshopPage from './WorkshopPage'
 import WorkshopsPage from './WorkshopsPage'
 import { useLocation } from './lib'
@@ -20,6 +22,7 @@ export default function WorkshopsApp() {
       </Suspense>
     )
   }
+  if (Object.hasOwn(POLICIES, parts[0] ?? '') && !parts[1]) return <PolicyPage key={parts[0]} slug={parts[0] as PolicySlug} />
   if (parts[0] === 'booking' && parts[1]) return <BookingPage key={parts[1]} token={parts[1]} fresh={url.searchParams.has('new')} />
   if (parts[0] === 'workshops' && parts[1]) return <WorkshopPage key={parts[1]} slug={decodeURIComponent(parts[1])} />
   return <WorkshopsPage />

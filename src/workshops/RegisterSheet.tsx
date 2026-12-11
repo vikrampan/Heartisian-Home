@@ -408,7 +408,15 @@ function StepReview({ form, set, errors, w, goTo }: StepProps & { w: Workshop; g
         <p className="mt-2 text-[0.9375rem] leading-relaxed text-paper/90">{next}</p>
       </div>
       <Check field="rules_agreed" checked={form.rules_agreed} set={set} errors={errors}>
-        I will follow the campus rules: Kanha Shanti Vanam is free of alcohol, smoking and tobacco.
+        I agree to the{' '}
+        <a href="/terms" target="_blank" rel="noopener" className="font-semibold text-terracotta underline underline-offset-2">
+          terms
+        </a>{' '}
+        and the{' '}
+        <a href="/refund-policy" target="_blank" rel="noopener" className="font-semibold text-terracotta underline underline-offset-2">
+          refund and cancellation policy
+        </a>
+        , and I will follow the campus rules: Kanha Shanti Vanam is free of alcohol, smoking and tobacco.
       </Check>
       <Check field="safety_agreed" checked={form.safety_agreed} set={set} errors={errors}>
         I will follow the trainers' safety instructions. I understand the practical work is introductory and supervised.

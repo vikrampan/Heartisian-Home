@@ -8,6 +8,15 @@ import { NAV } from '../data/content'
 // Desktop: the footer is 2.6:1 and the photo is cropped top and bottom, which moves the bands
 // to 0–23.7% / 27.3–76.3% / 76.3–100%.
 
+// Contact details and the policies payment providers and the law expect (pages in src/workshops/PolicyPage.tsx).
+const POLICY_LINKS = [
+  ['/contact', 'Contact'],
+  ['/terms', 'Terms'],
+  ['/privacy', 'Privacy'],
+  ['/refund-policy', 'Refunds and cancellations'],
+  ['/shipping-policy', 'Delivery'],
+] as const
+
 // `linkBase` is '/' on the workshop pages, so the section links lead back to the home page.
 export default function Footer({ linkBase = '' }: { linkBase?: string }) {
   const year = new Date().getFullYear()
@@ -92,7 +101,20 @@ export default function Footer({ linkBase = '' }: { linkBase?: string }) {
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-ink">
             People <span aria-hidden="true">·</span> Place <span aria-hidden="true">·</span> Purpose
           </p>
-          <p className="text-[0.8125rem] text-ink/85">&copy; {year} Heartisan Home. All rights reserved.</p>
+          <div className="flex flex-col items-center gap-1.5 lg:flex-row lg:gap-5">
+            <p className="text-[0.8125rem] text-ink/85">&copy; {year} Heartisan Home. All rights reserved.</p>
+            <nav aria-label="Policies">
+              <ul className="flex max-w-[22rem] flex-wrap justify-center gap-x-4 gap-y-1 text-[0.8125rem] text-ink/85 md:max-w-none">
+                {POLICY_LINKS.map(([href, label]) => (
+                  <li key={href}>
+                    <a href={href} className="underline-offset-4 transition-colors hover:text-ink hover:underline">
+                      {label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </div>
         </div>
       </div>
     </footer>
